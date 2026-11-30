@@ -404,8 +404,29 @@ function EmptyState({ text }: { text: string }) {
   );
 }
 
+// A plain "YYYY-MM-DD" <input type="date"> value is the VIEWER's own local
+// calendar day — it carries no timezone info itself. `new Date("YYYY-MM-DD")`
+// parses that as UTC midnight (per spec), which for anyone east of UTC
+// (e.g. IST, UTC+5:30) is already several hours into the *next* local day's
+// morning, not the start of the intended day. Confirmed live: during early
+// IST morning hours, the default "to" date silently resolved to UTC's
+// "yesterday", hiding every incident logged "today" from the viewer's own
+// local perspective — exactly what made today's test incidents look
+// missing. Parse/format using local Date components everywhere a
+// date-input value is involved, never via the UTC-based ISO string path.
+function localDateInputValue(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+function parseLocalDateInput(value: string): Date {
+  const [y, m, d] = value.split("-").map(Number);
+  return new Date(y, (m || 1) - 1, d || 1); // local midnight, not UTC midnight
+}
+
 function fmtRange(from: string, to: string) {
-  const f = new Date(from), t = new Date(to);
+  const f = parseLocalDateInput(from), t = parseLocalDateInput(to);
   const m = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
   return `${m[f.getMonth()]} ${f.getDate()} – ${m[t.getMonth()]} ${t.getDate()}, ${t.getFullYear()}`;
 }
@@ -424,9 +445,9 @@ export default function IncidentReportLayout({ title, subtitle, incidents, stats
   const [dateFrom, setDateFrom] = useState(() => {
     const d = new Date();
     d.setDate(d.getDate() - 90);
-    return d.toISOString().split("T")[0];
+    return localDateInputValue(d);
   });
-  const [dateTo, setDateTo] = useState(() => new Date().toISOString().split("T")[0]);
+  const [dateTo, setDateTo] = useState(() => localDateInputValue(new Date()));
   const [sevOpen, setSevOpen]     = useState(false);
   const [calOpen, setCalOpen]     = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -459,8 +480,8 @@ export default function IncidentReportLayout({ title, subtitle, incidents, stats
     const q = searchQuery.trim().toLowerCase();
     return incidents.filter(inc => {
       if (sevFilter !== "All" && inc.severity !== sevFilter) return false;
-      const d = new Date(inc.detectedAt), from = new Date(dateFrom), to = new Date(dateTo);
-      to.setHours(23, 59, 59);
+      const d = new Date(inc.detectedAt), from = parseLocalDateInput(dateFrom), to = parseLocalDateInput(dateTo);
+      to.setHours(23, 59, 59, 999);
       if (d < from || d > to) return false;
       /* filterTabs active tab */
       if (activeTab !== null && inc.alertStatus.toLowerCase() !== activeTab.toLowerCase()) return false;
@@ -707,10 +728,10 @@ export default function IncidentReportLayout({ title, subtitle, incidents, stats
                   setPage(0);
                   
                   if (onFetch) {
-                    const end = new Date(dateTo);
+                    const end = parseLocalDateInput(dateTo);
                     end.setHours(23, 59, 59, 999);
                     onFetch({
-                      start_time: new Date(dateFrom).toISOString(),
+                      start_time: parseLocalDateInput(dateFrom).toISOString(),
                       end_time: end.toISOString(),
                       page: 0,
                       page_size: 200,
