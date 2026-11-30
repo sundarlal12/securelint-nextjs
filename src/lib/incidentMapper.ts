@@ -337,6 +337,15 @@ export function mapPhishingIncident(
     ),
     maskedContent: isPhishingMail ? (phishFrom || tabUrl) : (tabUrl || domain),
     browserInfo: mapBrowserInfo(inc.browser_info),
+    // Attack Graph — only present on incidents the extension's trace pipeline
+    // actually attached data to (phishing_site / clone_site_detected). Threaded
+    // through unconditionally so it works regardless of the isPhishingMail/
+    // isPhishingSite branching above.
+    chainId: inc.chain_id ? String(inc.chain_id) : null,
+    attackTrace: Array.isArray(extra.attackTrace) ? (extra.attackTrace as Incident["attackTrace"]) : [],
+    attackUrlsHidden: Boolean(extra.attackUrlsHidden),
+    iocHashes: Array.isArray(inc.ioc_hashes) ? (inc.ioc_hashes as string[]) : [],
+    screenshotAttachmentId: inc.screenshot_attachment_id ? String(inc.screenshot_attachment_id) : null,
   };
 }
 

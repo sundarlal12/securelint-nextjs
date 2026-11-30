@@ -129,6 +129,18 @@ export async function fetchIncidentsEmailDlp(params?: IncidentQueryParams) {
   return apiFetch(`/api/admin/incidents/email-dlp?${new URLSearchParams(p as Record<string, string>).toString()}`);
 }
 
+/* ── Attack Graph / Attack Vision ────────────────────────────────────────── */
+
+/** Other incidents in the same org sharing this incident's chain_id or an overlapping ioc_hash. */
+export async function fetchIncidentRelated(id: string | number) {
+  return apiFetch(`/api/admin/incidents/${id}/related`);
+}
+
+/** A fresh 5-minute signed URL for the Attack Vision screenshot, or { url: null } if none exists. */
+export async function fetchIncidentScreenshot(id: string | number) {
+  return apiFetch(`/api/admin/incidents/${id}/screenshot`);
+}
+
 export async function fetchIncidentsExtension(params?: IncidentQueryParams & { type?: string }) {
   const p = { ...defaultParams(), ...params };
   return apiFetch(`/api/admin/incidents/extension?${new URLSearchParams(p as Record<string, string>).toString()}`);

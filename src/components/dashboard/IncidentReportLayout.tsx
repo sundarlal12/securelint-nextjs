@@ -2,6 +2,9 @@
 import React, { useState, useMemo, useCallback, useEffect, useRef } from "react";
 import { BarChart, Bar, XAxis, ResponsiveContainer, PieChart, Pie, Cell, AreaChart, Area, Tooltip } from "recharts";
 import { LazyCard } from "@/components/dashboard/CardLoader";
+import AttackGraphView from "@/components/dashboard/AttackGraphView";
+import RelatedAttacksView from "@/components/dashboard/RelatedAttacksView";
+import AttackVisionView from "@/components/dashboard/AttackVisionView";
 
 export interface BrowserInfo {
   os?: string;
@@ -30,6 +33,20 @@ export interface Incident {
   details: { icon: string; label: string; value: string }[];
   maskedContent: string;
   browserInfo?: BrowserInfo;
+  /** Attack Graph — present only on phishing_site/clone_site_detected incidents that went through the extension's trace pipeline. */
+  chainId?: string | null;
+  attackTrace?: AttackTraceEvent[];
+  attackUrlsHidden?: boolean;
+  iocHashes?: string[];
+  screenshotAttachmentId?: string | null;
+}
+
+export interface AttackTraceEvent {
+  traceOrder: number;
+  eventTimestamp: string;
+  kind: string;
+  url?: string;
+  details?: Record<string, unknown>;
 }
 
 export interface FetchParams {
@@ -420,6 +437,8 @@ export default function IncidentReportLayout({ title, subtitle, incidents, stats
   const [drawerOpen, setDrawerOpen]   = useState(false);
   const [drawerInc, setDrawerInc]     = useState<GroupedIncident | null>(null);
   const [showAllOccs, setShowAllOccs] = useState(false);
+  /** Attack Graph tab — only meaningful when drawerInc.chainId is set; "details" is the pre-existing drawer content. */
+  const [drawerTab, setDrawerTab] = useState<"details" | "graph" | "related" | "vision">("details");
   const drawerBodyRef = useRef<HTMLDivElement>(null);
 
   /* Reset scroll to top every time a new incident opens */
@@ -427,7 +446,7 @@ export default function IncidentReportLayout({ title, subtitle, incidents, stats
     if (drawerBodyRef.current) drawerBodyRef.current.scrollTop = 0;
   }, [drawerInc]);
 
-  const openDrawer  = useCallback((inc: GroupedIncident) => { setDrawerInc(inc); setDrawerOpen(true); setShowAllOccs(false); }, []);
+  const openDrawer  = useCallback((inc: GroupedIncident) => { setDrawerInc(inc); setDrawerOpen(true); setShowAllOccs(false); setDrawerTab("details"); }, []);
   const closeDrawer = useCallback(() => setDrawerOpen(false), []);
 
   useEffect(() => {
@@ -1023,8 +1042,38 @@ export default function IncidentReportLayout({ title, subtitle, incidents, stats
                 );
               })()}
 
+              {/* ══ Attack Graph tab bar — only for incidents the extension's trace pipeline attached data to ══ */}
+              {inc.chainId && (
+                <div style={{ display: "flex", gap: 4, padding: "0 16px", borderBottom: "1px solid #fafafa", flexShrink: 0, background: "#f7f7f8" }}>
+                  {([
+                    { key: "details", label: "Details" },
+                    { key: "graph",   label: "Attack Graph" },
+                    { key: "related", label: "Related Attacks" },
+                    { key: "vision",  label: "Attack Vision" },
+                  ] as const).map(t => (
+                    <button key={t.key} onClick={() => setDrawerTab(t.key)}
+                      style={{
+                        padding: "10px 12px", fontSize: 12, fontWeight: 600, border: "none", background: "none", cursor: "pointer",
+                        color: drawerTab === t.key ? "#18181b" : "#a1a1aa",
+                        borderBottom: drawerTab === t.key ? "2px solid #2563eb" : "2px solid transparent",
+                        marginBottom: -1,
+                      }}>
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
               {/* ══ Scrollable body ══ */}
               <div ref={drawerBodyRef} style={{ flex: 1, overflowY: "auto", padding: "14px 16px", display: "flex", flexDirection: "column", gap: 12 }}>
+                {drawerTab === "graph" ? (
+                  <AttackGraphView attackTrace={inc.attackTrace ?? []} attackUrlsHidden={!!inc.attackUrlsHidden} />
+                ) : drawerTab === "related" ? (
+                  <RelatedAttacksView key={inc.id} incidentId={inc.id} />
+                ) : drawerTab === "vision" ? (
+                  <AttackVisionView key={inc.id} incidentId={inc.id} screenshotAttachmentId={inc.screenshotAttachmentId ?? null} />
+                ) : (
+                <>
 
                 {/* ── Employee card ── */}
                 <div style={{ ...card, display: "flex", alignItems: "center", gap: 14 }}>
@@ -1901,6 +1950,8 @@ export default function IncidentReportLayout({ title, subtitle, incidents, stats
 
                 {/* bottom breathing room */}
                 <div style={{ height: 8 }} />
+                </>
+                )}
               </div>
             </>
           );
