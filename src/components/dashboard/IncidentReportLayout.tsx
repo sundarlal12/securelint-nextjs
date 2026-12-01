@@ -1088,7 +1088,7 @@ export default function IncidentReportLayout({ title, subtitle, incidents, stats
               {/* ══ Scrollable body ══ */}
               <div ref={drawerBodyRef} style={{ flex: 1, overflowY: "auto", padding: "14px 16px", display: "flex", flexDirection: "column", gap: 12 }}>
                 {drawerTab === "graph" ? (
-                  <AttackGraphView attackTrace={inc.attackTrace ?? []} attackUrlsHidden={!!inc.attackUrlsHidden} />
+                  <AttackGraphView attackTrace={inc.attackTrace ?? []} attackUrlsHidden={!!inc.attackUrlsHidden} email={inc.email} />
                 ) : drawerTab === "related" ? (
                   <RelatedAttacksView key={inc.id} incidentId={inc.id} />
                 ) : drawerTab === "vision" ? (
