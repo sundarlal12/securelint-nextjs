@@ -202,13 +202,17 @@ export function RangeTabs<K extends string>({
    carries each slice's actual value, not just its name.
    ──────────────────────────────────────────────────────────────────────────── */
 export function DonutStat({
-  slices, centerValue, centerLabel, delta, size = 168,
+  slices, centerValue, centerLabel, delta, size = 168, radialLabels = false,
 }: {
   slices: { label: string; value: number; color: string }[];
   centerValue: string;
   centerLabel?: string;
   delta?: string;
   size?: number;
+  /** SOC-style presentation: percentage labels on leader lines radiating
+   *  around the ring instead of a side legend — no room for a value list,
+   *  so it's for when the slice names + percentages speak for themselves. */
+  radialLabels?: boolean;
 }) {
   const total = slices.reduce((s, x) => s + x.value, 0) || 1;
   const r = size / 2 - 12;
@@ -223,30 +227,90 @@ export function DonutStat({
     return [...acc, { dash: (s.value / total) * circumference, offset: start }];
   }, []);
 
+  const ring = (
+    <svg width={size} height={size} style={{ transform: "rotate(-90deg)" }}>
+      {slices.map((s, i) => (
+        <circle
+          key={s.label}
+          cx={c} cy={c} r={r}
+          fill="none" stroke={s.color} strokeWidth={18}
+          strokeDasharray={`${arcs[i].dash} ${circumference - arcs[i].dash}`}
+          strokeDashoffset={-arcs[i].offset}
+        />
+      ))}
+    </svg>
+  );
+
+  const center = (
+    <div style={{
+      position: "absolute", inset: 0, display: "flex", flexDirection: "column",
+      alignItems: "center", justifyContent: "center", gap: 2,
+    }}>
+      <span style={{ fontSize: 22, fontWeight: 680, letterSpacing: "-0.03em", color: T.text, fontVariantNumeric: "tabular-nums" }}>
+        {centerValue}
+      </span>
+      {centerLabel && <span style={{ fontSize: 11, color: T.muted }}>{centerLabel}</span>}
+      {delta && <span style={{ fontSize: 11, fontWeight: 600, color: STATUS.green }}>▲ {delta}</span>}
+    </div>
+  );
+
+  if (radialLabels) {
+    // Leader-line labels, each pinned to its arc's midpoint angle and
+    // elbowed outward left/right — the SentinelOne-style donut, where the
+    // slice names and percentages ring the chart instead of listing below it.
+    const PAD = 92; // room for the longest label + its leader line
+    const total2x = c + PAD;
+    let cursor = 0;
+    const labels = slices.map((s) => {
+      const frac = s.value / total;
+      const midFrac = cursor + frac / 2;
+      cursor += frac;
+      const angle = -90 + midFrac * 360; // degrees, 0 = 3 o'clock, -90 = 12 o'clock (matches the ring's rotation)
+      const rad = (angle * Math.PI) / 180;
+      const dx = Math.cos(rad), dy = Math.sin(rad);
+      const onRight = dx >= 0;
+      const p1 = { x: c + dx * (r + 9), y: c + dy * (r + 9) };   // ring edge
+      const p2 = { x: c + dx * (r + 26), y: c + dy * (r + 26) }; // elbow
+      const p3 = { x: p2.x + (onRight ? 16 : -16), y: p2.y };     // horizontal run to the label
+      const pct = Math.round(frac * 100);
+      return { ...s, p1, p2, p3, onRight, pct };
+    });
+
+    return (
+      <div style={{ position: "relative", width: total2x, height: total2x, margin: "0 auto" }}>
+        <svg width={total2x} height={total2x} style={{ position: "absolute", left: 0, top: 0 }}>
+          <g transform={`translate(${PAD / 2}, ${PAD / 2})`}>
+            {labels.map((l) => (
+              <polyline key={l.label} points={`${l.p1.x},${l.p1.y} ${l.p2.x},${l.p2.y} ${l.p3.x},${l.p3.y}`}
+                fill="none" stroke={l.color} strokeWidth={1.3} opacity={0.6} />
+            ))}
+          </g>
+        </svg>
+        <div style={{ position: "absolute", left: PAD / 2, top: PAD / 2, width: size, height: size }}>
+          {ring}
+          {center}
+        </div>
+        {labels.map((l) => (
+          <div key={l.label} style={{
+            position: "absolute",
+            left: PAD / 2 + l.p3.x + (l.onRight ? 4 : -4),
+            top: PAD / 2 + l.p3.y,
+            transform: `translate(${l.onRight ? "0" : "-100%"}, -50%)`,
+            textAlign: l.onRight ? "left" : "right", whiteSpace: "nowrap", lineHeight: 1.25,
+          }}>
+            <div style={{ fontSize: 11, color: T.text2 }}>{l.label}</div>
+            <div style={{ fontSize: 11, fontWeight: 700, color: l.color }}>{l.pct}%</div>
+          </div>
+        ))}
+      </div>
+    );
+  }
+
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 22, flexWrap: "wrap" }}>
       <div style={{ position: "relative", width: size, height: size, flexShrink: 0 }}>
-        <svg width={size} height={size} style={{ transform: "rotate(-90deg)" }}>
-          {slices.map((s, i) => (
-            <circle
-              key={s.label}
-              cx={c} cy={c} r={r}
-              fill="none" stroke={s.color} strokeWidth={18}
-              strokeDasharray={`${arcs[i].dash} ${circumference - arcs[i].dash}`}
-              strokeDashoffset={-arcs[i].offset}
-            />
-          ))}
-        </svg>
-        <div style={{
-          position: "absolute", inset: 0, display: "flex", flexDirection: "column",
-          alignItems: "center", justifyContent: "center", gap: 2,
-        }}>
-          <span style={{ fontSize: 22, fontWeight: 680, letterSpacing: "-0.03em", color: T.text, fontVariantNumeric: "tabular-nums" }}>
-            {centerValue}
-          </span>
-          {centerLabel && <span style={{ fontSize: 11, color: T.muted }}>{centerLabel}</span>}
-          {delta && <span style={{ fontSize: 11, fontWeight: 600, color: STATUS.green }}>▲ {delta}</span>}
-        </div>
+        {ring}
+        {center}
       </div>
 
       <div style={{ display: "flex", flexDirection: "column", gap: 12, minWidth: 0, flex: 1 }}>

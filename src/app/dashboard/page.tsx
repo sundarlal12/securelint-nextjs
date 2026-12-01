@@ -233,6 +233,8 @@ export default function DashboardPage() {
               slices={breakdown}
               centerValue={breakdown.reduce((s, x) => s + x.value, 0).toLocaleString()}
               centerLabel="incidents"
+              radialLabels
+              size={150}
             />
           ) : (
             <EmptyState message="Nothing detected yet" hint="Breakdown appears once incidents are categorised." />
