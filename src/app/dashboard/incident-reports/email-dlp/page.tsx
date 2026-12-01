@@ -44,6 +44,7 @@ const staticStats: ReportStats = {
 export default function EmailDlpReportPage() {
   const [incidents, setIncidents]   = useState<Incident[]>(staticIncidents);
   const [stats, setStats]           = useState<ReportStats>(staticStats);
+  const [totalCount, setTotalCount] = useState<number | undefined>(undefined);
   const [isFetching, setIsFetching] = useState(false);
   const [isLoading, setIsLoading]   = useState(true);
 
@@ -55,8 +56,9 @@ export default function EmailDlpReportPage() {
         const mapped = (data.incidents as Record<string, unknown>[]).map(inc =>
           mapDlpIncident(inc, <DlpIcon />)
         );
-        setIncidents(mapped);
-        setStats(prev => ({ ...prev, ...computeStats(mapped) }));
+        setIncidents(prev => (params?.append ? [...prev, ...mapped] : mapped));
+        setTotalCount(typeof data.total === "number" ? data.total : mapped.length);
+        if (!params?.append) setStats(prev => ({ ...prev, ...computeStats(mapped) }));
       }
     } finally {
       setIsFetching(false);
@@ -85,6 +87,7 @@ export default function EmailDlpReportPage() {
       subtitle="Review and investigate outbound data loss prevention violations and sensitive content exfiltration attempts."
       incidents={incidents}
       stats={stats}
+      totalCount={totalCount}
       onFetch={loadIncidents}
       isFetching={isFetching}
       isLoading={isLoading}

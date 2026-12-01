@@ -49,6 +49,7 @@ function mapRow(inc: Record<string, unknown>) {
 export default function SecretsReportPage() {
   const [incidents, setIncidents]   = useState<Incident[]>(staticIncidents);
   const [stats, setStats]           = useState<ReportStats>(staticStats);
+  const [totalCount, setTotalCount] = useState<number | undefined>(undefined);
   const [isFetching, setIsFetching] = useState(false);
   const [isLoading, setIsLoading]   = useState(true);
 
@@ -58,8 +59,9 @@ export default function SecretsReportPage() {
       const data = await fetchIncidentsSecrets(params);
       if (data?.incidents && Array.isArray(data.incidents)) {
         const mapped = (data.incidents as Record<string, unknown>[]).map(mapRow);
-        setIncidents(mapped);
-        setStats(prev => ({ ...prev, ...computeStats(mapped) }));
+        setIncidents(prev => (params?.append ? [...prev, ...mapped] : mapped));
+        setTotalCount(typeof data.total === "number" ? data.total : mapped.length);
+        if (!params?.append) setStats(prev => ({ ...prev, ...computeStats(mapped) }));
       }
     } finally {
       setIsFetching(false);
@@ -88,6 +90,7 @@ export default function SecretsReportPage() {
       subtitle="Review and investigate detected secret exposure incidents and policy violations."
       incidents={incidents}
       stats={stats}
+      totalCount={totalCount}
       onFetch={loadIncidents}
       isFetching={isFetching}
       isLoading={isLoading}

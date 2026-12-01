@@ -54,6 +54,10 @@ export interface FetchParams {
   end_time: string;
   page: number;
   page_size: number;
+  /** When true, the caller should APPEND the fetched rows to the existing
+   *  incidents array instead of replacing it — used by "load older
+   *  incidents" paging past the first server page. */
+  append?: boolean;
 }
 
 export interface ReportStats {
@@ -75,10 +79,17 @@ interface Props {
   subtitle: string;
   incidents: Incident[];
   stats: ReportStats;
-  onFetch?: (params: FetchParams) => void;
+  onFetch?: (params: FetchParams) => void | Promise<void>;
   isFetching?: boolean;
   isLoading?: boolean;
   filterTabs?: FilterTab[];
+  /** Total rows matching the current filter on the SERVER — independent of
+   *  how many are currently loaded into `incidents`. Without this, there
+   *  was no way to tell "only 200 of 10,972 matching rows are loaded" from
+   *  "these 200 are everything" — confirmed live: a 3-month date range
+   *  whose single busiest day alone exceeded page_size silently showed
+   *  only that one day, with no way to reach anything older. */
+  totalCount?: number;
 }
 
 const sevStyles: Record<string, { color: string; bg: string; border: string }> = {
@@ -439,7 +450,9 @@ function Sk({ w = "100%", h = 16, r = 6 }: { w?: string | number; h?: number; r?
   return <div style={{ width: w, height: h, borderRadius: r, background: "#e9e9ec", animation: "skPulse 1.4s ease-in-out infinite" }} />;
 }
 
-export default function IncidentReportLayout({ title, subtitle, incidents, stats, onFetch, isFetching = false, isLoading = false, filterTabs }: Props) {
+const SERVER_PAGE_SIZE = 200;
+
+export default function IncidentReportLayout({ title, subtitle, incidents, stats, onFetch, isFetching = false, isLoading = false, filterTabs, totalCount }: Props) {
   const [page, setPage] = useState(0);
   const [sevFilter, setSevFilter] = useState<string>("All");
   const [dateFrom, setDateFrom] = useState(() => {
@@ -452,7 +465,30 @@ export default function IncidentReportLayout({ title, subtitle, incidents, stats
   const [calOpen, setCalOpen]     = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [activeTab, setActiveTab] = useState<string | null>(null);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
   const perPage = 12;
+
+  // Same date-range-to-instant conversion the "Apply & Fetch" button uses —
+  // reused here so "load more" fetches the next server page under the exact
+  // same applied range, not whatever the date inputs happen to show right now.
+  const loadMore = useCallback(async () => {
+    if (!onFetch || isLoadingMore) return;
+    setIsLoadingMore(true);
+    try {
+      const end = parseLocalDateInput(dateTo);
+      end.setHours(23, 59, 59, 999);
+      await onFetch({
+        start_time: parseLocalDateInput(dateFrom).toISOString(),
+        end_time: end.toISOString(),
+        page: Math.floor(incidents.length / SERVER_PAGE_SIZE),
+        page_size: SERVER_PAGE_SIZE,
+        append: true,
+      });
+    } finally {
+      setIsLoadingMore(false);
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [onFetch, dateFrom, dateTo, incidents.length, isLoadingMore]);
 
   /* ── Drawer state ── */
   const [drawerOpen, setDrawerOpen]   = useState(false);
@@ -890,16 +926,40 @@ export default function IncidentReportLayout({ title, subtitle, incidents, stats
                   </table>
                 </div>
                 {/* Pagination */}
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "center", padding: "12px 16px", borderTop: "1px solid #e9e9ec", gap: 4 }}>
-                  <button onClick={() => setPage(Math.max(0, page - 1))} disabled={page === 0}
-                    style={{ width: 30, height: 30, borderRadius: 6, border: "1px solid #e9e9ec", background: "transparent", color: page === 0 ? "#a1a1aa" : "#0a0a0a", cursor: page === 0 ? "default" : "pointer", fontSize: 13 }}>‹</button>
-                  {Array.from({ length: Math.min(totalPages, 5) }).map((_, i) => (
-                    <button key={i} onClick={() => setPage(i)}
-                      style={{ width: 30, height: 30, borderRadius: 6, border: i === page ? "1.5px solid #0d9488" : "1px solid #e9e9ec", background: "transparent", color: i === page ? "#0d9488" : "#52525b", cursor: "pointer", fontSize: 12, fontWeight: i === page ? 700 : 400 }}>{i + 1}</button>
-                  ))}
-                  <button onClick={() => setPage(Math.min(totalPages - 1, page + 1))} disabled={page >= totalPages - 1}
-                    style={{ width: 30, height: 30, borderRadius: 6, border: "1px solid #e9e9ec", background: "transparent", color: page >= totalPages - 1 ? "#a1a1aa" : "#0a0a0a", cursor: page >= totalPages - 1 ? "default" : "pointer", fontSize: 13 }}>›</button>
-                </div>
+                {(() => {
+                  const moreOnServer = typeof totalCount === "number" && incidents.length < totalCount;
+                  const atLocalEnd = page >= totalPages - 1;
+                  const nextDisabled = atLocalEnd && !moreOnServer;
+                  const handleNext = async () => {
+                    if (atLocalEnd && moreOnServer) { await loadMore(); setPage(p => p + 1); }
+                    else setPage(Math.min(totalPages - 1, page + 1));
+                  };
+                  return (
+                    <>
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "center", padding: "12px 16px", borderTop: "1px solid #e9e9ec", gap: 4 }}>
+                        <button onClick={() => setPage(Math.max(0, page - 1))} disabled={page === 0}
+                          style={{ width: 30, height: 30, borderRadius: 6, border: "1px solid #e9e9ec", background: "transparent", color: page === 0 ? "#a1a1aa" : "#0a0a0a", cursor: page === 0 ? "default" : "pointer", fontSize: 13 }}>‹</button>
+                        {Array.from({ length: Math.min(totalPages, 5) }).map((_, i) => (
+                          <button key={i} onClick={() => setPage(i)}
+                            style={{ width: 30, height: 30, borderRadius: 6, border: i === page ? "1.5px solid #0d9488" : "1px solid #e9e9ec", background: "transparent", color: i === page ? "#0d9488" : "#52525b", cursor: "pointer", fontSize: 12, fontWeight: i === page ? 700 : 400 }}>{i + 1}</button>
+                        ))}
+                        <button onClick={handleNext} disabled={nextDisabled || isLoadingMore}
+                          style={{ width: 30, height: 30, borderRadius: 6, border: "1px solid #e9e9ec", background: "transparent", color: nextDisabled ? "#a1a1aa" : "#0a0a0a", cursor: nextDisabled || isLoadingMore ? "default" : "pointer", fontSize: 13 }}>
+                          {isLoadingMore ? "…" : "›"}
+                        </button>
+                      </div>
+                      {typeof totalCount === "number" && incidents.length < totalCount && (
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 10, padding: "0 16px 14px", fontSize: 11, color: "#a1a1aa" }}>
+                          <span>Showing {incidents.length.toLocaleString()} of {totalCount.toLocaleString()} matching this date range</span>
+                          <button onClick={loadMore} disabled={isLoadingMore}
+                            style={{ background: "none", border: "none", color: "#0d9488", fontWeight: 600, cursor: isLoadingMore ? "default" : "pointer", fontSize: 11, padding: 0 }}>
+                            {isLoadingMore ? "Loading…" : "Load older incidents"}
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
               </>
             )}
           </LazyCard>

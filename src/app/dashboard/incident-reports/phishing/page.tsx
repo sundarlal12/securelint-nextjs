@@ -44,6 +44,7 @@ const staticStats: ReportStats = {
 export default function PhishingReportPage() {
   const [incidents, setIncidents]   = useState<Incident[]>(staticIncidents);
   const [stats, setStats]           = useState<ReportStats>(staticStats);
+  const [totalCount, setTotalCount] = useState<number | undefined>(undefined);
   const [isFetching, setIsFetching] = useState(false);
   const [isLoading, setIsLoading]   = useState(true);
 
@@ -55,8 +56,9 @@ export default function PhishingReportPage() {
         const mapped = (data.incidents as Record<string, unknown>[]).map(inc =>
           mapPhishingIncident(inc, <MailIcon />)
         );
-        setIncidents(mapped);
-        setStats(prev => ({ ...prev, ...computeStats(mapped) }));
+        setIncidents(prev => (params?.append ? [...prev, ...mapped] : mapped));
+        setTotalCount(typeof data.total === "number" ? data.total : mapped.length);
+        if (!params?.append) setStats(prev => ({ ...prev, ...computeStats(mapped) }));
       }
     } finally {
       setIsFetching(false);
@@ -85,6 +87,7 @@ export default function PhishingReportPage() {
       subtitle="Review and investigate phishing email incidents, flagged sender domains, and impersonation attempts."
       incidents={incidents}
       stats={stats}
+      totalCount={totalCount}
       onFetch={loadIncidents}
       isFetching={isFetching}
       isLoading={isLoading}
