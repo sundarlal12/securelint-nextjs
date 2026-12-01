@@ -976,22 +976,15 @@ export default function IncidentReportLayout({ title, subtitle, incidents, stats
         />
       )}
 
-      {/* Drawer panel — extension incidents get extra width for the permission cards.
-          Attack Graph/Related Attacks/Attack Vision need real canvas room (matching
-          the SquareX reference: the graph spans most of the window, not a narrow
-          info-card column) — widen substantially only for those tabs; the Details
-          tab's card layout is still sized for the narrower width and stays as-is. */}
+      {/* Drawer panel — every tab (Details, Attack Graph, Related Attacks, Attack Vision)
+          shares the same width/height so the drawer doesn't resize when switching tabs,
+          matching the SquareX reference: the panel spans most of the window on every tab. */}
       <div style={{
         position: "fixed",
         top: 0,
         right: 0,
         height: "100dvh",
-        width: drawerTab !== "details"
-          ? "min(1280px, 90vw)"
-          : (drawerInc && (
-              drawerInc.details.some(d => d.label === "_extName") ||
-              ["Extension Installed","Extension Uninstalled","Extension Synced","Malicious Extension","Blacklisted Extension","Extension Activity","extension_sync","extension_install","extension_uninstall","extension_malicious"].includes(drawerInc.secretType)
-            ) ? 680 : 540),
+        width: "min(1280px, 90vw)",
         maxWidth: "98vw",
         background: "#f7f7f8",
         borderLeft: "1px solid #fafafa",

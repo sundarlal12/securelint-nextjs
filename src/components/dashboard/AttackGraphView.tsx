@@ -1,5 +1,5 @@
 "use client";
-import React from "react";
+import React, { useEffect, useRef, useState } from "react";
 import type { AttackTraceEvent } from "@/components/dashboard/IncidentReportLayout";
 
 interface Props {
@@ -69,21 +69,6 @@ function nodeFromUrl(url: string | undefined, hidden: boolean): { kind: "host" |
   }
 }
 
-function EdgeConnector({ meta, offsetUp }: { meta: { label: string; color: string; icon: React.ReactNode }; offsetUp?: boolean }) {
-  return (
-    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", flexShrink: 0, margin: offsetUp ? "0 2px 18px" : "0 2px 0" }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 4, marginBottom: 3 }}>
-        {meta.icon}
-        <span style={{ fontSize: 10, color: meta.color, whiteSpace: "nowrap" }}>{meta.label}</span>
-      </div>
-      <svg width="34" height="10" viewBox="0 0 34 10" style={{ flexShrink: 0 }}>
-        <line x1="1" y1="5" x2="27" y2="5" stroke="#d4d4d8" strokeWidth="1.5" strokeDasharray="2.5 2.5" />
-        <path d="M24 1.5l4 3.5-4 3.5" fill="none" stroke="#d4d4d8" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
-    </div>
-  );
-}
-
 function EntityNode({ kind, text, hidden }: { kind: "host" | "file" | "unknown"; text: string; hidden: boolean }) {
   const color = hidden ? "#a1a1aa" : "#18181b";
   const icon = kind === "file" ? <FileIcon color={hidden ? "#a1a1aa" : "#52525b"} /> : <GlobeIcon color={hidden ? "#a1a1aa" : "#2563eb"} />;
@@ -91,6 +76,7 @@ function EntityNode({ kind, text, hidden }: { kind: "host" | "file" | "unknown";
     <div style={{
       display: "flex", alignItems: "center", gap: 6, padding: "8px 12px", borderRadius: 8, flexShrink: 0,
       background: hidden ? "#fafafa" : "#f7f7f8", border: `1px dashed ${hidden ? "#e4e4e7" : "transparent"}`,
+      boxShadow: "0 1px 2px rgba(16,17,20,0.05)",
     }}>
       {icon}
       <span style={{ fontSize: 11.5, fontWeight: 600, color, fontStyle: hidden ? "italic" : "normal", whiteSpace: "nowrap" }}>{text}</span>
@@ -98,8 +84,63 @@ function EntityNode({ kind, text, hidden }: { kind: "host" | "file" | "unknown";
   );
 }
 
+function ToolbarBtn({ onClick, title, active, children }: { onClick: () => void; title: string; active?: boolean; children: React.ReactNode }) {
+  return (
+    <button onClick={onClick} title={title} style={{
+      width: 28, height: 28, display: "flex", alignItems: "center", justifyContent: "center",
+      border: "1px solid #e4e4e7", background: active ? "#eff6ff" : "#ffffff", borderRadius: 6,
+      color: active ? "#2563eb" : "#52525b", cursor: "pointer", fontSize: 14, lineHeight: 1, padding: 0,
+    }}>
+      {children}
+    </button>
+  );
+}
+
+// Diagonal "staircase" step between consecutive nodes — matches the reference layout.
+const STEP_X = 210;
+const STEP_Y = 78;
+const PAD_X = 70;
+const PAD_Y = 60;
+
 export default function AttackGraphView({ attackTrace, attackUrlsHidden, email }: Props) {
   const events = (attackTrace || []).filter(e => e.kind !== "detection").sort((a, b) => a.traceOrder - b.traceOrder);
+
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [scale, setScale] = useState(1);
+  const [pan, setPan] = useState({ x: 16, y: 16 });
+  const [locked, setLocked] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const dragRef = useRef<{ startX: number; startY: number; panX: number; panY: number } | null>(null);
+  const arrowId = React.useId();
+
+  const nodeCount = events.length + 2; // identity + one per event + terminal Block
+  const contentW = PAD_X * 2 + (nodeCount - 1) * STEP_X;
+  const contentH = PAD_Y * 2 + (nodeCount - 1) * STEP_Y;
+
+  function fitView() {
+    const el = containerRef.current;
+    if (!el) return;
+    const cw = el.clientWidth - 20;
+    const ch = el.clientHeight - 20;
+    const s = Math.max(0.35, Math.min(1, cw / contentW, ch / contentH));
+    setScale(Number(s.toFixed(2)));
+    setPan({ x: 16, y: 16 });
+  }
+
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { fitView(); }, [events.length]);
+
+  function onPointerDown(e: React.PointerEvent) {
+    if (locked) return;
+    dragRef.current = { startX: e.clientX, startY: e.clientY, panX: pan.x, panY: pan.y };
+    setDragging(true);
+    (e.currentTarget as Element).setPointerCapture(e.pointerId);
+  }
+  function onPointerMove(e: React.PointerEvent) {
+    if (!dragRef.current) return;
+    setPan({ x: dragRef.current.panX + (e.clientX - dragRef.current.startX), y: dragRef.current.panY + (e.clientY - dragRef.current.startY) });
+  }
+  function onPointerUp() { dragRef.current = null; setDragging(false); }
 
   if (events.length === 0) {
     return (
@@ -119,46 +160,129 @@ export default function AttackGraphView({ attackTrace, attackUrlsHidden, email }
     });
   } catch { /* ignore */ }
 
+  // Node + edge specs, left to right in trace order.
+  type NodeSpec = { type: "identity" | "entity" | "block"; kind?: "host" | "file" | "unknown"; text?: string };
+  const nodes: NodeSpec[] = [
+    { type: "identity" },
+    ...events.map(ev => {
+      const n = nodeFromUrl(ev.url, attackUrlsHidden);
+      return { type: "entity" as const, kind: n.kind, text: n.text };
+    }),
+    { type: "block" },
+  ];
+  const edges = [
+    ...events.map(ev => EDGE_META[ev.kind] ?? { ...DEFAULT_EDGE, label: ev.kind }),
+    { label: blockEdgeLabel, color: "#71717a", icon: null as React.ReactNode },
+  ];
+  const positions = nodes.map((_, i) => ({ x: PAD_X + i * STEP_X, y: PAD_Y + i * STEP_Y }));
+
   return (
     <div>
-      <div style={{ fontSize: 11, color: "#a1a1aa", marginBottom: 18 }}>
+      <div style={{ fontSize: 11, color: "#a1a1aa", marginBottom: 10 }}>
         The sequence of events that led to this block, reconstructed from the browser extension&apos;s local activity log.
       </div>
 
-      <div style={{ overflowX: "auto", paddingBottom: 4 }}>
-        <div style={{ display: "flex", alignItems: "flex-start", gap: 0, minWidth: "max-content" }}>
-          {/* Identity node */}
-          <div style={{ display: "flex", flexDirection: "column", alignItems: "center", flexShrink: 0, width: 92 }}>
-            <div style={{ width: 40, height: 40, borderRadius: "50%", border: "2px solid #2563eb33", background: "#eff6ff", display: "flex", alignItems: "center", justifyContent: "center" }}>
-              <PersonIcon />
-            </div>
-            {email && <div style={{ fontSize: 9.5, color: "#52525b", marginTop: 5, textAlign: "center", wordBreak: "break-all", lineHeight: 1.3 }}>{email}</div>}
-          </div>
-
-          {events.map((ev, i) => {
-            const meta = EDGE_META[ev.kind] ?? { ...DEFAULT_EDGE, label: ev.kind };
-            const node = nodeFromUrl(ev.url, attackUrlsHidden);
-            return (
-              <React.Fragment key={i}>
-                <EdgeConnector meta={meta} offsetUp={i % 2 === 1} />
-                <EntityNode kind={node.kind} text={node.text} hidden={attackUrlsHidden} />
-              </React.Fragment>
-            );
-          })}
-
-          {/* Terminal Block node */}
-          <EdgeConnector meta={{ label: blockEdgeLabel, color: "#71717a", icon: null }} offsetUp={events.length % 2 === 1} />
+      <div
+        ref={containerRef}
+        style={{
+          position: "relative", height: 480, border: "1px solid #ededf0", borderRadius: 10,
+          background: "#ffffff", backgroundImage: "radial-gradient(#eeeef0 1px, transparent 1px)",
+          backgroundSize: "20px 20px", overflow: "hidden",
+        }}
+      >
+        <div
+          onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerLeave={onPointerUp}
+          style={{ position: "absolute", inset: 0, cursor: locked ? "default" : dragging ? "grabbing" : "grab" }}
+        >
           <div style={{
-            display: "flex", alignItems: "center", gap: 6, padding: "8px 14px", borderRadius: 8, flexShrink: 0,
-            background: "#fef2f2", border: "1px solid #dc2626",
+            position: "absolute", left: 0, top: 0, width: contentW, height: contentH,
+            transform: `translate(${pan.x}px, ${pan.y}px) scale(${scale})`, transformOrigin: "0 0",
           }}>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="#dc2626" strokeWidth="1.8"/><path d="M5.5 5.5l13 13" stroke="#dc2626" strokeWidth="1.8"/></svg>
-            <span style={{ fontSize: 11.5, fontWeight: 700, color: "#dc2626" }}>Block</span>
+            <svg width={contentW} height={contentH} style={{ position: "absolute", left: 0, top: 0, pointerEvents: "none" }}>
+              <defs>
+                <marker id={arrowId} viewBox="0 0 8 8" refX="6" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                  <path d="M0 0L8 4L0 8z" fill="#d4d4d8" />
+                </marker>
+              </defs>
+              {positions.slice(0, -1).map((p, i) => {
+                const p2 = positions[i + 1];
+                return (
+                  <line key={i} x1={p.x} y1={p.y} x2={p2.x} y2={p2.y}
+                    stroke="#d4d4d8" strokeWidth={1.6} strokeDasharray="2.5 3.5" markerEnd={`url(#${arrowId})`} />
+                );
+              })}
+            </svg>
+
+            {edges.map((meta, i) => {
+              const p = positions[i], p2 = positions[i + 1];
+              const mx = (p.x + p2.x) / 2, my = (p.y + p2.y) / 2;
+              return (
+                <div key={i} style={{
+                  position: "absolute", left: mx, top: my - 16, transform: "translate(-50%,-50%)",
+                  display: "flex", alignItems: "center", gap: 4, whiteSpace: "nowrap", background: "#ffffffcc",
+                  padding: "1px 4px", borderRadius: 4,
+                }}>
+                  {meta.icon}
+                  <span style={{ fontSize: 10.5, color: meta.color }}>{meta.label}</span>
+                </div>
+              );
+            })}
+
+            {nodes.map((n, i) => {
+              const p = positions[i];
+              if (n.type === "identity") {
+                return (
+                  <div key={i} style={{ position: "absolute", left: p.x, top: p.y, transform: "translate(-50%,-50%)", display: "flex", flexDirection: "column", alignItems: "center", width: 130 }}>
+                    <div style={{ width: 42, height: 42, borderRadius: "50%", border: "2px solid #2563eb33", background: "#eff6ff", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                      <PersonIcon />
+                    </div>
+                    {email && <div style={{ fontSize: 9.5, color: "#52525b", marginTop: 5, textAlign: "center", wordBreak: "break-all", lineHeight: 1.3 }}>{email}</div>}
+                  </div>
+                );
+              }
+              if (n.type === "block") {
+                return (
+                  <div key={i} style={{
+                    position: "absolute", left: p.x, top: p.y, transform: "translate(-50%,-50%)",
+                    display: "flex", alignItems: "center", gap: 6, padding: "8px 14px", borderRadius: 8,
+                    background: "#fef2f2", border: "1px solid #dc2626", whiteSpace: "nowrap",
+                  }}>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="#dc2626" strokeWidth="1.8"/><path d="M5.5 5.5l13 13" stroke="#dc2626" strokeWidth="1.8"/></svg>
+                    <span style={{ fontSize: 11.5, fontWeight: 700, color: "#dc2626" }}>Block</span>
+                  </div>
+                );
+              }
+              return (
+                <div key={i} style={{ position: "absolute", left: p.x, top: p.y, transform: "translate(-50%,-50%)" }}>
+                  <EntityNode kind={n.kind!} text={n.text!} hidden={attackUrlsHidden} />
+                </div>
+              );
+            })}
           </div>
+        </div>
+
+        {/* Zoom / pan toolbar — bottom-left, matching the reference canvas controls */}
+        <div style={{ position: "absolute", left: 10, bottom: 10, display: "flex", flexDirection: "column", gap: 4 }}>
+          <ToolbarBtn title="Zoom in" onClick={() => setScale(s => Math.min(2.2, Number((s * 1.2).toFixed(2))))}>+</ToolbarBtn>
+          <ToolbarBtn title="Zoom out" onClick={() => setScale(s => Math.max(0.3, Number((s * 0.83).toFixed(2))))}>−</ToolbarBtn>
+          <ToolbarBtn title="Fit to screen" onClick={fitView}>
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" stroke="#52525b" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>
+          </ToolbarBtn>
+          <ToolbarBtn title={locked ? "Unlock panning" : "Lock panning"} active={locked} onClick={() => setLocked(l => !l)}>
+            {locked ? (
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none"><rect x="5" y="11" width="14" height="9" rx="1.5" stroke="#2563eb" strokeWidth="2"/><path d="M8 11V7a4 4 0 018 0v4" stroke="#2563eb" strokeWidth="2"/></svg>
+            ) : (
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none"><rect x="5" y="11" width="14" height="9" rx="1.5" stroke="#52525b" strokeWidth="2"/><path d="M8 11V7a4 4 0 017.5-2" stroke="#52525b" strokeWidth="2"/></svg>
+            )}
+          </ToolbarBtn>
+        </div>
+
+        <div style={{ position: "absolute", right: 10, bottom: 10, fontSize: 10.5, color: "#a1a1aa", background: "#ffffffcc", padding: "4px 9px", borderRadius: 20, border: "1px solid #ededf0" }}>
+          Left to Right
         </div>
       </div>
 
-      {lastTime && <div style={{ fontSize: 10.5, color: "#a1a1aa", marginTop: 16 }}>{lastTime}</div>}
+      {lastTime && <div style={{ fontSize: 10.5, color: "#a1a1aa", marginTop: 10 }}>{lastTime}</div>}
       {attackUrlsHidden && (
         <div style={{ marginTop: 6, fontSize: 10.5, color: "#a1a1aa" }}>
           URLs on this trace are hidden by your organization&apos;s privacy setting.
