@@ -103,7 +103,9 @@ export default function DashboardPage() {
   const members   = num(stats?.team_members);
 
   const breakdown = useMemo(() => {
-    const t = (dashData?.by_type ?? {}) as Record<string, number>;
+    // The API nests this under stats.category_breakdown (secrets/phishing/
+    // email_dlp/extension/other) — there is no top-level "by_type" field.
+    const t = (stats?.category_breakdown ?? {}) as Record<string, number>;
     const entries = Object.entries(t).filter(([, v]) => Number(v) > 0).slice(0, 6);
     if (!entries.length) return null;
     return entries.map(([label, value], i) => ({
