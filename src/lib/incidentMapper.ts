@@ -128,6 +128,7 @@ export function mapSecretIncident(
   const browserId = String(inc.browser_id ?? "");
   const extVer    = String(inc.extension_version ?? "");
   const incId     = String(inc.id ?? "");
+  const extra     = (inc.extra as Record<string, unknown>) ?? {};
 
   return {
     id: incId,
@@ -164,6 +165,14 @@ export function mapSecretIncident(
     ].filter(d => d.value && d.value !== "undefined"),
     maskedContent: maskedContent || "(no preview available)",
     browserInfo: mapBrowserInfo(inc.browser_info),
+    // Attack Graph — threaded through the same way mapPhishingIncident does it.
+    // Only renders a tab when the extension's trace pipeline actually attached
+    // a chain_id to this row; otherwise these are simply undefined/empty.
+    chainId: inc.chain_id ? String(inc.chain_id) : null,
+    attackTrace: Array.isArray(extra.attackTrace) ? (extra.attackTrace as Incident["attackTrace"]) : [],
+    attackUrlsHidden: Boolean(extra.attackUrlsHidden),
+    iocHashes: Array.isArray(inc.ioc_hashes) ? (inc.ioc_hashes as string[]) : [],
+    screenshotAttachmentId: inc.screenshot_attachment_id ? String(inc.screenshot_attachment_id) : null,
   };
 }
 
@@ -414,6 +423,11 @@ export function mapDlpIncident(
     ].filter(d => d.value && d.value !== "undefined"),
     maskedContent: maskedContent || recipientArr.join(", ") || tabUrl || "(no preview available)",
     browserInfo: mapBrowserInfo(inc.browser_info),
+    chainId: inc.chain_id ? String(inc.chain_id) : null,
+    attackTrace: Array.isArray(extra.attackTrace) ? (extra.attackTrace as Incident["attackTrace"]) : [],
+    attackUrlsHidden: Boolean(extra.attackUrlsHidden),
+    iocHashes: Array.isArray(inc.ioc_hashes) ? (inc.ioc_hashes as string[]) : [],
+    screenshotAttachmentId: inc.screenshot_attachment_id ? String(inc.screenshot_attachment_id) : null,
   };
 }
 
@@ -552,6 +566,11 @@ export function mapExtensionIncident(
     ].filter(d => d.value && d.value !== "undefined" && d.value !== "0" && d.value !== "[]" && d.value !== "-1"),
     maskedContent: displayName || "(no extension data)",
     browserInfo: mapBrowserInfo(inc.browser_info),
+    chainId: inc.chain_id ? String(inc.chain_id) : null,
+    attackTrace: Array.isArray(extra.attackTrace) ? (extra.attackTrace as Incident["attackTrace"]) : [],
+    attackUrlsHidden: Boolean(extra.attackUrlsHidden),
+    iocHashes: Array.isArray(inc.ioc_hashes) ? (inc.ioc_hashes as string[]) : [],
+    screenshotAttachmentId: inc.screenshot_attachment_id ? String(inc.screenshot_attachment_id) : null,
   };
 }
 

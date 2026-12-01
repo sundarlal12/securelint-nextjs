@@ -1,19 +1,11 @@
 "use client";
 import React, { useEffect, useState } from "react";
 import { fetchIncidentScreenshot } from "@/lib/adminApi";
-import { CardLoader } from "@/components/dashboard/CardLoader";
+import { CardLoader, EmptyState } from "@/components/dashboard/CardLoader";
 
 interface Props {
   incidentId: string | number;
   screenshotAttachmentId: string | null;
-}
-
-function EmptyState() {
-  return (
-    <div style={{ padding: "40px 16px", textAlign: "center", color: "#a1a1aa", fontSize: 12 }}>
-      No screenshot was captured for this detection.
-    </div>
-  );
 }
 
 export default function AttackVisionView({ incidentId, screenshotAttachmentId }: Props) {
@@ -37,7 +29,7 @@ export default function AttackVisionView({ incidentId, screenshotAttachmentId }:
     return () => { cancelled = true; };
   }, [incidentId, screenshotAttachmentId]);
 
-  if (!screenshotAttachmentId || url === null) return <EmptyState />;
+  if (!screenshotAttachmentId || url === null) return <EmptyState message="No screenshot was captured for this detection." />;
   if (failed) {
     return <div style={{ padding: "40px 16px", textAlign: "center", color: "#a1a1aa", fontSize: 12 }}>Could not load the screenshot right now.</div>;
   }

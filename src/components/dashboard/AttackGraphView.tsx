@@ -1,11 +1,13 @@
 "use client";
 import React, { useLayoutEffect, useRef, useState } from "react";
-import type { AttackTraceEvent } from "@/components/dashboard/IncidentReportLayout";
+import type { AttackTraceEvent, BrowserInfo } from "@/components/dashboard/IncidentReportLayout";
+import { EmptyBoxIcon } from "@/components/dashboard/CardLoader";
 
 interface Props {
   attackTrace: AttackTraceEvent[];
   attackUrlsHidden: boolean;
   email?: string;
+  browserInfo?: BrowserInfo;
 }
 
 // Edge verb -> icon + color. The VERB lives on the connector, not the node —
@@ -102,8 +104,19 @@ const STEP_Y = 78;
 const PAD_X = 70;
 const PAD_Y = 60;
 
-export default function AttackGraphView({ attackTrace, attackUrlsHidden, email }: Props) {
-  const events = (attackTrace || []).filter(e => e.kind !== "detection").sort((a, b) => a.traceOrder - b.traceOrder);
+export default function AttackGraphView({ attackTrace, attackUrlsHidden, email, browserInfo }: Props) {
+  const rawEvents = (attackTrace || []).filter(e => e.kind !== "detection").sort((a, b) => a.traceOrder - b.traceOrder);
+  // Collapse consecutive events that are the same action on the same target
+  // (e.g. several rapid "click" entries logged for one interaction on the
+  // same page) into a single node — without this, the chain shows the same
+  // "www.youtube.com — click" step repeated several times in a row, which
+  // adds no information and makes the graph look broken rather than like a
+  // real attack chain.
+  const events = rawEvents.filter((ev, i) => {
+    if (i === 0) return true;
+    const prev = rawEvents[i - 1];
+    return !(ev.kind === prev.kind && ev.url === prev.url);
+  });
 
   const containerRef = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(1);
@@ -146,8 +159,9 @@ export default function AttackGraphView({ attackTrace, attackUrlsHidden, email }
 
   if (events.length === 0) {
     return (
-      <div style={{ padding: "40px 16px", textAlign: "center", color: "#a1a1aa", fontSize: 12 }}>
-        No trace recorded for this detection.
+      <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 10, minHeight: 160, padding: "24px 16px" }}>
+        <EmptyBoxIcon />
+        <span style={{ fontSize: 12, color: "#a1a1aa", textAlign: "center" }}>No trace recorded for this detection.</span>
       </div>
     );
   }
@@ -180,8 +194,22 @@ export default function AttackGraphView({ attackTrace, attackUrlsHidden, email }
 
   return (
     <div>
-      <div style={{ fontSize: 11, color: "#a1a1aa", marginBottom: 10 }}>
-        The sequence of events that led to this block, reconstructed from the browser extension&apos;s local activity log.
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 10, flexWrap: "wrap" }}>
+        <div style={{ fontSize: 11, color: "#a1a1aa" }}>
+          The sequence of events that led to this block, reconstructed from the browser extension&apos;s local activity log.
+        </div>
+        {browserInfo && (browserInfo.browserName || browserInfo.os || browserInfo.viewportWidth) && (
+          <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 10.5, color: "#71717a", whiteSpace: "nowrap" }}>
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none"><rect x="3" y="4" width="18" height="13" rx="1.5" stroke="#a1a1aa" strokeWidth="1.6"/><path d="M8 20h8M12 17v3" stroke="#a1a1aa" strokeWidth="1.6" strokeLinecap="round"/></svg>
+            <span>
+              {[
+                browserInfo.browserName && browserInfo.browserVersion ? `${browserInfo.browserName} ${browserInfo.browserVersion}` : browserInfo.browserName,
+                browserInfo.os,
+                browserInfo.viewportWidth && browserInfo.viewportHeight ? `${browserInfo.viewportWidth}×${browserInfo.viewportHeight}` : null,
+              ].filter(Boolean).join(" · ")}
+            </span>
+          </div>
+        )}
       </div>
 
       <div

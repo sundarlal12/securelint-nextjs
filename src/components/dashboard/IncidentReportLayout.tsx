@@ -1148,7 +1148,7 @@ export default function IncidentReportLayout({ title, subtitle, incidents, stats
               <div ref={drawerBodyRef} style={{ flex: 1, overflowY: "auto", padding: "14px 16px", display: "flex", flexDirection: "column", gap: 12 }}>
                 {drawerTab === "graph" ? (
                   <LazyCard key={`graph-${inc.id}`} delay={200}>
-                    <AttackGraphView attackTrace={inc.attackTrace ?? []} attackUrlsHidden={!!inc.attackUrlsHidden} email={inc.email} />
+                    <AttackGraphView attackTrace={inc.attackTrace ?? []} attackUrlsHidden={!!inc.attackUrlsHidden} email={inc.email} browserInfo={inc.browserInfo} />
                   </LazyCard>
                 ) : drawerTab === "related" ? (
                   <LazyCard key={`related-${inc.id}`} delay={200}>

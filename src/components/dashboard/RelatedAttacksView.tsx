@@ -1,7 +1,7 @@
 "use client";
 import React, { useEffect, useState } from "react";
 import { fetchIncidentRelated } from "@/lib/adminApi";
-import { CardLoader } from "@/components/dashboard/CardLoader";
+import { CardLoader, EmptyState } from "@/components/dashboard/CardLoader";
 
 interface Props {
   incidentId: string | number;
@@ -57,7 +57,7 @@ export default function RelatedAttacksView({ incidentId }: Props) {
   }
   if (rows === null) return <CardLoader />;
   if (rows.length === 0) {
-    return <div style={{ padding: "40px 16px", textAlign: "center", color: "#a1a1aa", fontSize: 12 }}>No related attacks found in your organization.</div>;
+    return <EmptyState message="No related attacks found in your organization." />;
   }
 
   return (

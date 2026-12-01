@@ -79,6 +79,31 @@ export function CardLoader() {
   );
 }
 
+/** Open-box line icon for "nothing here yet" states — used instead of bare text. */
+export function EmptyBoxIcon({ size = 36, color = "#d4d4d8" }: { size?: number; color?: string }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 48 48" fill="none">
+      <path d="M6 18L24 10L42 18V37a2 2 0 01-2 2H8a2 2 0 01-2-2V18Z" stroke={color} strokeWidth="2" strokeLinejoin="round" />
+      <path d="M6 18L24 26L42 18" stroke={color} strokeWidth="2" strokeLinejoin="round" />
+      <path d="M24 26V39" stroke={color} strokeWidth="2" />
+      <path d="M16 14L24 18L32 14" stroke={color} strokeWidth="2" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+/** Standard "no data" placeholder: icon + message, centered. */
+export function EmptyState({ message, minHeight = 160 }: { message: string; minHeight?: number }) {
+  return (
+    <div style={{
+      display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
+      gap: 10, minHeight, width: "100%", padding: "24px 16px",
+    }}>
+      <EmptyBoxIcon />
+      <span style={{ fontSize: 12, color: "#a1a1aa", textAlign: "center" }}>{message}</span>
+    </div>
+  );
+}
+
 export function LazyCard({
   children,
   delay = 400,
