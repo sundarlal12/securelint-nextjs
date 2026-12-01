@@ -1,6 +1,7 @@
 "use client";
 import React, { useEffect, useState } from "react";
 import { fetchIncidentScreenshot } from "@/lib/adminApi";
+import { CardLoader } from "@/components/dashboard/CardLoader";
 
 interface Props {
   incidentId: string | number;
@@ -41,7 +42,11 @@ export default function AttackVisionView({ incidentId, screenshotAttachmentId }:
     return <div style={{ padding: "40px 16px", textAlign: "center", color: "#a1a1aa", fontSize: 12 }}>Could not load the screenshot right now.</div>;
   }
   if (url === undefined) {
-    return <div style={{ height: 260, borderRadius: 12, background: "#f4f4f5" }} />;
+    return (
+      <div style={{ height: 260, borderRadius: 12, background: "#fafafa", border: "1px solid #fafafa", display: "flex", alignItems: "center", justifyContent: "center" }}>
+        <CardLoader />
+      </div>
+    );
   }
 
   return (

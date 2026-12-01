@@ -1147,12 +1147,19 @@ export default function IncidentReportLayout({ title, subtitle, incidents, stats
               {/* ══ Scrollable body ══ */}
               <div ref={drawerBodyRef} style={{ flex: 1, overflowY: "auto", padding: "14px 16px", display: "flex", flexDirection: "column", gap: 12 }}>
                 {drawerTab === "graph" ? (
-                  <AttackGraphView attackTrace={inc.attackTrace ?? []} attackUrlsHidden={!!inc.attackUrlsHidden} email={inc.email} />
+                  <LazyCard key={`graph-${inc.id}`} delay={200}>
+                    <AttackGraphView attackTrace={inc.attackTrace ?? []} attackUrlsHidden={!!inc.attackUrlsHidden} email={inc.email} />
+                  </LazyCard>
                 ) : drawerTab === "related" ? (
-                  <RelatedAttacksView key={inc.id} incidentId={inc.id} />
+                  <LazyCard key={`related-${inc.id}`} delay={200}>
+                    <RelatedAttacksView key={inc.id} incidentId={inc.id} />
+                  </LazyCard>
                 ) : drawerTab === "vision" ? (
-                  <AttackVisionView key={inc.id} incidentId={inc.id} screenshotAttachmentId={inc.screenshotAttachmentId ?? null} />
+                  <LazyCard key={`vision-${inc.id}`} delay={200}>
+                    <AttackVisionView key={inc.id} incidentId={inc.id} screenshotAttachmentId={inc.screenshotAttachmentId ?? null} />
+                  </LazyCard>
                 ) : (
+                <LazyCard key={`details-${inc.id}`} delay={200}>
                 <>
 
                 {/* ── Employee card ── */}
@@ -2031,6 +2038,7 @@ export default function IncidentReportLayout({ title, subtitle, incidents, stats
                 {/* bottom breathing room */}
                 <div style={{ height: 8 }} />
                 </>
+                </LazyCard>
                 )}
               </div>
             </>

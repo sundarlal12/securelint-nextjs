@@ -1,5 +1,5 @@
 "use client";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useLayoutEffect, useRef, useState } from "react";
 import type { AttackTraceEvent } from "@/components/dashboard/IncidentReportLayout";
 
 interface Props {
@@ -127,8 +127,10 @@ export default function AttackGraphView({ attackTrace, attackUrlsHidden, email }
     setPan({ x: 16, y: 16 });
   }
 
+  // useLayoutEffect (not useEffect) so the fit scale is computed and applied
+  // before the browser paints — the canvas never flashes at scale 1 first.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { fitView(); }, [events.length]);
+  useLayoutEffect(() => { fitView(); }, [events.length]);
 
   function onPointerDown(e: React.PointerEvent) {
     if (locked) return;

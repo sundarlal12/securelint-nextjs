@@ -1,6 +1,7 @@
 "use client";
 import React, { useEffect, useState } from "react";
 import { fetchIncidentRelated } from "@/lib/adminApi";
+import { CardLoader } from "@/components/dashboard/CardLoader";
 
 interface Props {
   incidentId: string | number;
@@ -20,16 +21,6 @@ interface RelatedRow {
 const sevColor: Record<string, string> = {
   critical: "#b91c1c", high: "#c2410c", medium: "#b45309", low: "#3f6212",
 };
-
-function Skeleton() {
-  return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-      {[0, 1, 2].map(i => (
-        <div key={i} style={{ height: 52, borderRadius: 10, background: "#f4f4f5" }} />
-      ))}
-    </div>
-  );
-}
 
 // Minimal, defensive shape check — never render something that doesn't look
 // like a well-formed incident row from our own API.
@@ -64,7 +55,7 @@ export default function RelatedAttacksView({ incidentId }: Props) {
   if (failed) {
     return <div style={{ padding: "40px 16px", textAlign: "center", color: "#a1a1aa", fontSize: 12 }}>Could not load related attacks right now.</div>;
   }
-  if (rows === null) return <Skeleton />;
+  if (rows === null) return <CardLoader />;
   if (rows.length === 0) {
     return <div style={{ padding: "40px 16px", textAlign: "center", color: "#a1a1aa", fontSize: 12 }}>No related attacks found in your organization.</div>;
   }
