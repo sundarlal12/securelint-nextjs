@@ -52,6 +52,35 @@ async function apiFetch(path: string, options?: RequestInit): Promise<ApiResult>
   return xhrRequest(`${API_BASE}${path}`, method, body);
 }
 
+/**
+ * Short-lived cache for heavy, org-wide GETs (dashboard/charts) that nearly
+ * every dashboard page calls independently on mount. Without this, clicking
+ * through Team Activity -> Secret Scanner -> Live Threats -> ... re-ran the
+ * same full org-incidents aggregation on the backend every single time,
+ * piling load onto a resource-constrained (free-tier) Supabase project.
+ * Keyed by the request path, so different query params (e.g. severity_type)
+ * get their own entry. Stores the in-flight promise (not just the resolved
+ * value) so pages that mount within the same tick share one request instead
+ * of each firing their own. A failed/error response is evicted immediately
+ * so a transient failure doesn't get stuck being replayed for the full TTL.
+ */
+const CACHE_TTL_MS = 30_000;
+const _cache = new Map<string, { promise: Promise<ApiResult>; ts: number }>();
+
+function cachedGet(path: string): Promise<ApiResult> {
+  const hit = _cache.get(path);
+  if (hit && Date.now() - hit.ts < CACHE_TTL_MS) {
+    return hit.promise;
+  }
+  const promise = apiFetch(path).then((data) => {
+    const ok = !!data && data.error !== 1;
+    if (!ok) _cache.delete(path);
+    return data;
+  });
+  _cache.set(path, { promise, ts: Date.now() });
+  return promise;
+}
+
 export async function adminLogin(email: string, password: string, browser_id: string) {
   return new Promise<Record<string, unknown>>((resolve) => {
     try {
@@ -78,12 +107,12 @@ export async function adminLogin(email: string, password: string, browser_id: st
 }
 
 export async function fetchDashboard() {
-  return apiFetch("/api/admin/dashboard");
+  return cachedGet("/api/admin/dashboard");
 }
 
 export async function fetchCharts(severityType?: "secrets" | "phishing" | "email_dlp") {
   const qs = severityType ? `?severity_type=${severityType}` : "";
-  return apiFetch(`/api/admin/charts${qs}`);
+  return cachedGet(`/api/admin/charts${qs}`);
 }
 
 export async function fetchLiveThreats(limit = 50) {
