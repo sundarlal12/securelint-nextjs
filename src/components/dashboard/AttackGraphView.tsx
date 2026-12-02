@@ -86,6 +86,95 @@ function EntityNode({ kind, text, hidden }: { kind: "host" | "file" | "unknown";
   );
 }
 
+function formatBytes(n?: number): string | null {
+  if (!n || n <= 0) return null;
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function formatEventTime(iso: string | undefined): string {
+  if (!iso) return "—";
+  try {
+    return new Date(iso).toLocaleString([], {
+      day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit",
+    });
+  } catch { return iso; }
+}
+
+type DetailRow = { label: string; value: string };
+
+// What an IT admin sees when they click a node — every field this kind of
+// event actually carries. `typed` events never include the value itself
+// (enforced upstream in content-scripts/attack-event-capture.js), so that's
+// surfaced explicitly rather than left blank/confusing.
+function eventDetailRows(ev: AttackTraceEvent, hidden: boolean): DetailRow[] {
+  const d = (ev.details || {}) as Record<string, unknown>;
+  const urlRow = (label: string): DetailRow => ({ label, value: hidden ? "(hidden)" : (ev.url || "—") });
+  const str = (v: unknown) => (typeof v === "string" && v ? v : null);
+  switch (ev.kind) {
+    case "navigation":
+      return [urlRow("Full URL")];
+    case "redirect":
+      return [urlRow("Redirected to")];
+    case "click": {
+      const rows: DetailRow[] = [];
+      const tag = str(d.tag); if (tag) rows.push({ label: "Element clicked", value: tag.toUpperCase() });
+      const text = str(d.text); if (text) rows.push({ label: "Text", value: text });
+      const host = str(d.hrefHost); if (host) rows.push({ label: "Link target", value: host });
+      rows.push(urlRow("Page URL"));
+      return rows;
+    }
+    case "typed": {
+      const rows: DetailRow[] = [];
+      const fieldType = str(d.fieldType); if (fieldType) rows.push({ label: "Field type", value: fieldType });
+      rows.push(urlRow("Page URL"));
+      rows.push({ label: "Value typed", value: "Not recorded — privacy policy" });
+      return rows;
+    }
+    case "download": {
+      const rows: DetailRow[] = [];
+      const filename = str(d.filename); if (filename) rows.push({ label: "Filename", value: filename });
+      const mime = str(d.mime); if (mime) rows.push({ label: "File type", value: mime });
+      const size = formatBytes(typeof d.fileSize === "number" ? d.fileSize : undefined); if (size) rows.push({ label: "Size", value: size });
+      const danger = str(d.danger); if (danger && danger !== "safe") rows.push({ label: "Chrome danger flag", value: danger });
+      const iocHash = str(d.iocHash); if (iocHash) rows.push({ label: "SHA-256", value: iocHash });
+      rows.push(urlRow("Source URL"));
+      return rows;
+    }
+    default:
+      return [urlRow("URL")];
+  }
+}
+
+function NodeDetailPanel({ title, time, rows, onClose }: { title: string; time?: string; rows: DetailRow[]; onClose: () => void }) {
+  return (
+    <div style={{ marginTop: 10, border: "1px solid #e4e4e7", borderRadius: 10, padding: "12px 14px", background: "#fafafa" }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+        <span style={{ fontSize: 12, fontWeight: 700, color: "#18181b" }}>{title}</span>
+        <button
+          onClick={onClose} title="Close"
+          style={{ border: "none", background: "none", cursor: "pointer", color: "#a1a1aa", fontSize: 16, lineHeight: 1, padding: 2 }}
+        >×</button>
+      </div>
+      {time && (
+        <div style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 10.5, color: "#71717a", marginTop: 4 }}>
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="#a1a1aa" strokeWidth="1.6"/><path d="M12 7v5l3 3" stroke="#a1a1aa" strokeWidth="1.6" strokeLinecap="round"/></svg>
+          {time}
+        </div>
+      )}
+      <div style={{ marginTop: 9, display: "grid", gridTemplateColumns: "auto 1fr", rowGap: 6, columnGap: 12 }}>
+        {rows.map((r, i) => (
+          <React.Fragment key={i}>
+            <span style={{ fontSize: 10.5, color: "#a1a1aa", whiteSpace: "nowrap" }}>{r.label}</span>
+            <span style={{ fontSize: 11, color: "#3f3f46", wordBreak: "break-all" }}>{r.value}</span>
+          </React.Fragment>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function ToolbarBtn({ onClick, title, active, children }: { onClick: () => void; title: string; active?: boolean; children: React.ReactNode }) {
   return (
     <button onClick={onClick} title={title} style={{
@@ -123,6 +212,7 @@ export default function AttackGraphView({ attackTrace, attackUrlsHidden, email, 
   const [pan, setPan] = useState({ x: 16, y: 16 });
   const [locked, setLocked] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const [selected, setSelected] = useState<number | null>(null);
   const dragRef = useRef<{ startX: number; startY: number; panX: number; panY: number } | null>(null);
   const arrowId = React.useId();
 
@@ -143,7 +233,7 @@ export default function AttackGraphView({ attackTrace, attackUrlsHidden, email, 
   // useLayoutEffect (not useEffect) so the fit scale is computed and applied
   // before the browser paints — the canvas never flashes at scale 1 first.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useLayoutEffect(() => { fitView(); }, [events.length]);
+  useLayoutEffect(() => { fitView(); setSelected(null); }, [attackTrace]);
 
   function onPointerDown(e: React.PointerEvent) {
     if (locked) return;
@@ -260,10 +350,14 @@ export default function AttackGraphView({ attackTrace, attackUrlsHidden, email, 
 
             {nodes.map((n, i) => {
               const p = positions[i];
+              const ring = selected === i ? "0 0 0 2px #2563eb" : "none";
               if (n.type === "identity") {
                 return (
-                  <div key={i} style={{ position: "absolute", left: p.x, top: p.y, transform: "translate(-50%,-50%)", display: "flex", flexDirection: "column", alignItems: "center", width: 130 }}>
-                    <div style={{ width: 42, height: 42, borderRadius: "50%", border: "2px solid #2563eb33", background: "#eff6ff", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                  <div
+                    key={i} onClick={() => setSelected(i)} title="Click for details"
+                    style={{ position: "absolute", left: p.x, top: p.y, transform: "translate(-50%,-50%)", display: "flex", flexDirection: "column", alignItems: "center", width: 130, cursor: "pointer" }}
+                  >
+                    <div style={{ width: 42, height: 42, borderRadius: "50%", border: "2px solid #2563eb33", background: "#eff6ff", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, boxShadow: ring }}>
                       <PersonIcon />
                     </div>
                     {email && <div style={{ fontSize: 9.5, color: "#52525b", marginTop: 5, textAlign: "center", wordBreak: "break-all", lineHeight: 1.3 }}>{email}</div>}
@@ -272,18 +366,24 @@ export default function AttackGraphView({ attackTrace, attackUrlsHidden, email, 
               }
               if (n.type === "block") {
                 return (
-                  <div key={i} style={{
-                    position: "absolute", left: p.x, top: p.y, transform: "translate(-50%,-50%)",
-                    display: "flex", alignItems: "center", gap: 6, padding: "8px 14px", borderRadius: 8,
-                    background: "#fef2f2", border: "1px solid #dc2626", whiteSpace: "nowrap",
-                  }}>
+                  <div
+                    key={i} onClick={() => setSelected(i)} title="Click for details"
+                    style={{
+                      position: "absolute", left: p.x, top: p.y, transform: "translate(-50%,-50%)",
+                      display: "flex", alignItems: "center", gap: 6, padding: "8px 14px", borderRadius: 8,
+                      background: "#fef2f2", border: "1px solid #dc2626", whiteSpace: "nowrap", cursor: "pointer", boxShadow: ring,
+                    }}
+                  >
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="#dc2626" strokeWidth="1.8"/><path d="M5.5 5.5l13 13" stroke="#dc2626" strokeWidth="1.8"/></svg>
                     <span style={{ fontSize: 11.5, fontWeight: 700, color: "#dc2626" }}>Block</span>
                   </div>
                 );
               }
               return (
-                <div key={i} style={{ position: "absolute", left: p.x, top: p.y, transform: "translate(-50%,-50%)" }}>
+                <div
+                  key={i} onClick={() => setSelected(i)} title="Click for details"
+                  style={{ position: "absolute", left: p.x, top: p.y, transform: "translate(-50%,-50%)", cursor: "pointer", borderRadius: 8, boxShadow: ring }}
+                >
                   <EntityNode kind={n.kind!} text={n.text!} hidden={attackUrlsHidden} />
                 </div>
               );
@@ -311,6 +411,45 @@ export default function AttackGraphView({ attackTrace, attackUrlsHidden, email, 
           Left to Right
         </div>
       </div>
+
+      {selected !== null && (() => {
+        if (selected === 0) {
+          return (
+            <NodeDetailPanel
+              title="Identity"
+              time={events[0] ? `Chain started ${formatEventTime(events[0].eventTimestamp)}` : undefined}
+              rows={[
+                { label: "User", value: email || "Not available" },
+                { label: "Steps in chain", value: String(events.length) },
+              ]}
+              onClose={() => setSelected(null)}
+            />
+          );
+        }
+        if (selected === nodes.length - 1) {
+          return (
+            <NodeDetailPanel
+              title="Block"
+              time={lastTime ? `Blocked at ${lastTime}` : undefined}
+              rows={[
+                { label: "Policy", value: blockEdgeLabel },
+                { label: "Trigger", value: lastKind ? String(lastKind) : "—" },
+              ]}
+              onClose={() => setSelected(null)}
+            />
+          );
+        }
+        const ev = events[selected - 1];
+        if (!ev) return null;
+        return (
+          <NodeDetailPanel
+            title={`${ev.kind.charAt(0).toUpperCase()}${ev.kind.slice(1)} — step ${selected} of ${events.length}`}
+            time={formatEventTime(ev.eventTimestamp)}
+            rows={eventDetailRows(ev, attackUrlsHidden)}
+            onClose={() => setSelected(null)}
+          />
+        );
+      })()}
 
       {lastTime && <div style={{ fontSize: 10.5, color: "#a1a1aa", marginTop: 10 }}>{lastTime}</div>}
       {attackUrlsHidden && (
