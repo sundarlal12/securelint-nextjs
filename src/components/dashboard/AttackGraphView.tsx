@@ -114,7 +114,12 @@ type DetailRow = { label: string; value: string };
 // target (e.g. repeated clicks around youtube.com) collapses into one node —
 // see groupRepeats() below. The merged node keeps the first occurrence's
 // data/timestamp and carries how many were folded in and when the run ended.
-type DisplayEvent = AttackTraceEvent & { repeatCount?: number; repeatLastTimestamp?: string };
+type DisplayEvent = AttackTraceEvent & { repeatCount?: number; repeatLastTimestamp?: string; repeatKinds?: [string, number][] };
+
+function formatRepeatKinds(repeatKinds: [string, number][] | undefined): string {
+  if (!repeatKinds?.length) return "";
+  return repeatKinds.map(([kind, n]) => `${n}× ${kind}`).join(", ");
+}
 
 // What an IT admin sees when they click a node — every field this kind of
 // event actually carries. `typed` events never include the value itself
@@ -125,6 +130,7 @@ function eventDetailRows(ev: DisplayEvent, hidden: boolean): DetailRow[] {
   const repeatRows: DetailRow[] = ev.repeatCount && ev.repeatCount > 1
     ? [
         { label: "Repeated", value: `${ev.repeatCount} times in a row (collapsed to keep the graph readable)` },
+        { label: "Actions in this run", value: formatRepeatKinds(ev.repeatKinds) },
         { label: "Last of these at", value: formatEventTime(ev.repeatLastTimestamp) },
       ]
     : [];
@@ -224,17 +230,18 @@ const STEP_Y = 78;
 const PAD_X = 70;
 const PAD_Y = 60;
 
-// A run of this many (or more) consecutive steps that look identical on the
-// graph (same action, same displayed host/file — not necessarily the exact
-// same URL) collapses into one node with a "×N" badge, so e.g. 7 clicks
-// scattered across different paths on the same host don't each get their own
-// node. Always computed against the REAL url (ignoring the hidden-urls
-// privacy setting) so privacy mode never makes unrelated hosts look like one
-// repeated host just because they all display as "(hidden)".
+// A run of this many (or more) consecutive steps that land on the same
+// displayed host/file — the action verb (click/navigation/download/...) can
+// vary freely within the run — collapses into one node with a "×N" badge, so
+// e.g. 9 clicks/navigations/redirects scattered across one noisy site don't
+// each get their own node. Always computed against the REAL url (ignoring
+// the hidden-urls privacy setting) so privacy mode never makes unrelated
+// hosts look like one repeated host just because they all display as
+// "(hidden)".
 const REPEAT_COLLAPSE_THRESHOLD = 5;
 function groupKey(ev: AttackTraceEvent): string {
   const n = nodeFromUrl(ev.url, false);
-  return `${ev.kind}::${n.kind}::${n.text}`;
+  return `${n.kind}::${n.text}`;
 }
 function groupRepeats(events: AttackTraceEvent[]): DisplayEvent[] {
   const out: DisplayEvent[] = [];
@@ -244,7 +251,11 @@ function groupRepeats(events: AttackTraceEvent[]): DisplayEvent[] {
     while (j < events.length && groupKey(events[j]) === groupKey(events[i])) j++;
     const runLength = j - i;
     if (runLength >= REPEAT_COLLAPSE_THRESHOLD) {
-      out.push({ ...events[i], repeatCount: runLength, repeatLastTimestamp: events[j - 1].eventTimestamp });
+      const run = events.slice(i, j);
+      const counts = new Map<string, number>();
+      for (const e of run) counts.set(e.kind, (counts.get(e.kind) || 0) + 1);
+      const repeatKinds = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+      out.push({ ...events[i], repeatCount: runLength, repeatLastTimestamp: run[run.length - 1].eventTimestamp, repeatKinds });
     } else {
       for (let k = i; k < j; k++) out.push(events[k]);
     }
@@ -350,7 +361,15 @@ export default function AttackGraphView({ attackTrace, attackUrlsHidden, email, 
   const edges = [
     ...events.map(ev => {
       const base = EDGE_META[ev.kind] ?? { ...DEFAULT_EDGE, label: ev.kind };
-      return ev.repeatCount && ev.repeatCount > 1 ? { ...base, label: `${base.label} ×${ev.repeatCount}` } : base;
+      if (!ev.repeatCount || ev.repeatCount <= 1) return base;
+      // A collapsed run's verb is only meaningful to show bare ("click ×9")
+      // when every step in it was the same action; a mixed run (clicks +
+      // navigations + a download, say) gets a neutral "activity" label —
+      // the exact breakdown is one click away in the detail panel.
+      const uniformKind = ev.repeatKinds && ev.repeatKinds.length === 1;
+      return uniformKind
+        ? { ...base, label: `${base.label} ×${ev.repeatCount}` }
+        : { ...DEFAULT_EDGE, label: `activity ×${ev.repeatCount}` };
     }),
     { label: blockEdgeLabel, color: "#71717a", icon: null as React.ReactNode },
   ];
@@ -517,7 +536,10 @@ export default function AttackGraphView({ attackTrace, attackUrlsHidden, email, 
             }
             const ev = events[selected - 1];
             if (!ev) return null;
-            const kindLabel = `${ev.kind.charAt(0).toUpperCase()}${ev.kind.slice(1)}${ev.repeatCount && ev.repeatCount > 1 ? ` ×${ev.repeatCount}` : ""}`;
+            const uniformRepeat = !!ev.repeatCount && ev.repeatCount > 1 && ev.repeatKinds?.length === 1;
+            const mixedRepeat = !!ev.repeatCount && ev.repeatCount > 1 && (ev.repeatKinds?.length ?? 0) > 1;
+            const baseKind = mixedRepeat ? "Activity" : `${ev.kind.charAt(0).toUpperCase()}${ev.kind.slice(1)}`;
+            const kindLabel = `${baseKind}${uniformRepeat || mixedRepeat ? ` ×${ev.repeatCount}` : ""}`;
             return (
               <NodeDetailPanel
                 title={`${kindLabel} — step ${selected} of ${events.length}`}
