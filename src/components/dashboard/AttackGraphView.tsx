@@ -319,6 +319,13 @@ export default function AttackGraphView({ attackTrace, attackUrlsHidden, email, 
 
   function onPointerDown(e: React.PointerEvent) {
     if (locked) return;
+    // A press that starts on a node must not grab pointer capture here — doing
+    // so redirects the browser's native click event to this pan layer instead
+    // of the node, so the node's onClick never fires for a real mouse/touch
+    // click (only for synthetic/dispatched clicks). Let it through untouched
+    // so the node gets its own click normally; only drag-to-pan from empty
+    // canvas space.
+    if ((e.target as HTMLElement).closest("[data-graph-node]")) return;
     dragRef.current = { startX: e.clientX, startY: e.clientY, panX: pan.x, panY: pan.y };
     setDragging(true);
     (e.currentTarget as Element).setPointerCapture(e.pointerId);
@@ -447,7 +454,7 @@ export default function AttackGraphView({ attackTrace, attackUrlsHidden, email, 
               if (n.type === "identity") {
                 return (
                   <div
-                    key={i} onClick={() => setSelected(i)} title="Click for details"
+                    key={i} data-graph-node onClick={() => setSelected(i)} title="Click for details"
                     style={{ position: "absolute", left: p.x, top: p.y, transform: "translate(-50%,-50%)", display: "flex", flexDirection: "column", alignItems: "center", width: 130, cursor: "pointer" }}
                   >
                     <div style={{ width: 42, height: 42, borderRadius: "50%", border: "2px solid #2563eb33", background: "#eff6ff", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, boxShadow: ring }}>
@@ -460,7 +467,7 @@ export default function AttackGraphView({ attackTrace, attackUrlsHidden, email, 
               if (n.type === "block") {
                 return (
                   <div
-                    key={i} onClick={() => setSelected(i)} title="Click for details"
+                    key={i} data-graph-node onClick={() => setSelected(i)} title="Click for details"
                     style={{
                       position: "absolute", left: p.x, top: p.y, transform: "translate(-50%,-50%)",
                       display: "flex", alignItems: "center", gap: 6, padding: "8px 14px", borderRadius: 8,
@@ -474,7 +481,7 @@ export default function AttackGraphView({ attackTrace, attackUrlsHidden, email, 
               }
               return (
                 <div
-                  key={i} onClick={() => setSelected(i)} title="Click for details"
+                  key={i} data-graph-node onClick={() => setSelected(i)} title="Click for details"
                   style={{ position: "absolute", left: p.x, top: p.y, transform: "translate(-50%,-50%)", cursor: "pointer", borderRadius: 8, boxShadow: ring }}
                 >
                   <EntityNode kind={n.kind!} text={n.text!} hidden={attackUrlsHidden} repeatCount={n.repeatCount} />
