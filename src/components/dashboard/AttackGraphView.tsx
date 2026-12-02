@@ -1,5 +1,5 @@
 "use client";
-import React, { useLayoutEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { AttackTraceEvent, BrowserInfo } from "@/components/dashboard/IncidentReportLayout";
 import { EmptyBoxIcon } from "@/components/dashboard/CardLoader";
 
@@ -71,7 +71,7 @@ function nodeFromUrl(url: string | undefined, hidden: boolean): { kind: "host" |
   }
 }
 
-function EntityNode({ kind, text, hidden }: { kind: "host" | "file" | "unknown"; text: string; hidden: boolean }) {
+function EntityNode({ kind, text, hidden, repeatCount }: { kind: "host" | "file" | "unknown"; text: string; hidden: boolean; repeatCount?: number }) {
   const color = hidden ? "#a1a1aa" : "#18181b";
   const icon = kind === "file" ? <FileIcon color={hidden ? "#a1a1aa" : "#52525b"} /> : <GlobeIcon color={hidden ? "#a1a1aa" : "#2563eb"} />;
   return (
@@ -82,6 +82,12 @@ function EntityNode({ kind, text, hidden }: { kind: "host" | "file" | "unknown";
     }}>
       {icon}
       <span style={{ fontSize: 11.5, fontWeight: 600, color, fontStyle: hidden ? "italic" : "normal", whiteSpace: "nowrap" }}>{text}</span>
+      {!!repeatCount && repeatCount > 1 && (
+        <span style={{
+          fontSize: 9.5, fontWeight: 700, color: "#2563eb", background: "#eff6ff", borderRadius: 10,
+          padding: "1px 6px", whiteSpace: "nowrap",
+        }}>×{repeatCount}</span>
+      )}
     </div>
   );
 }
@@ -104,47 +110,72 @@ function formatEventTime(iso: string | undefined): string {
 
 type DetailRow = { label: string; value: string };
 
+// A run of 5+ consecutive steps that are the same action on the same-looking
+// target (e.g. repeated clicks around youtube.com) collapses into one node —
+// see groupRepeats() below. The merged node keeps the first occurrence's
+// data/timestamp and carries how many were folded in and when the run ended.
+type DisplayEvent = AttackTraceEvent & { repeatCount?: number; repeatLastTimestamp?: string };
+
 // What an IT admin sees when they click a node — every field this kind of
 // event actually carries. `typed` events never include the value itself
 // (enforced upstream in content-scripts/attack-event-capture.js), so that's
 // surfaced explicitly rather than left blank/confusing.
-function eventDetailRows(ev: AttackTraceEvent, hidden: boolean): DetailRow[] {
+function eventDetailRows(ev: DisplayEvent, hidden: boolean): DetailRow[] {
   const d = (ev.details || {}) as Record<string, unknown>;
+  const repeatRows: DetailRow[] = ev.repeatCount && ev.repeatCount > 1
+    ? [
+        { label: "Repeated", value: `${ev.repeatCount} times in a row (collapsed to keep the graph readable)` },
+        { label: "Last of these at", value: formatEventTime(ev.repeatLastTimestamp) },
+      ]
+    : [];
   const urlRow = (label: string): DetailRow => ({ label, value: hidden ? "(hidden)" : (ev.url || "—") });
   const str = (v: unknown) => (typeof v === "string" && v ? v : null);
-  switch (ev.kind) {
-    case "navigation":
-      return [urlRow("Full URL")];
-    case "redirect":
-      return [urlRow("Redirected to")];
-    case "click": {
-      const rows: DetailRow[] = [];
-      const tag = str(d.tag); if (tag) rows.push({ label: "Element clicked", value: tag.toUpperCase() });
-      const text = str(d.text); if (text) rows.push({ label: "Text", value: text });
-      const host = str(d.hrefHost); if (host) rows.push({ label: "Link target", value: host });
-      rows.push(urlRow("Page URL"));
-      return rows;
+  // CSS selector of the exact element — same idea as Push Security's per-event
+  // selector capture (content-scripts/attack-event-capture.js computes it at
+  // click/focus time); lets an admin re-locate the exact element, not just
+  // "a button was clicked somewhere on the page".
+  const selectorRow = (): DetailRow[] => {
+    const selector = str(d.selector);
+    return selector ? [{ label: "Element (CSS selector)", value: selector }] : [];
+  };
+  const rows: DetailRow[] = (() => {
+    switch (ev.kind) {
+      case "navigation":
+        return [urlRow("Full URL")];
+      case "redirect":
+        return [urlRow("Redirected to")];
+      case "click": {
+        const r: DetailRow[] = [];
+        const tag = str(d.tag); if (tag) r.push({ label: "Element clicked", value: tag.toUpperCase() });
+        const text = str(d.text); if (text) r.push({ label: "Text", value: text });
+        const host = str(d.hrefHost); if (host) r.push({ label: "Link target", value: host });
+        r.push(...selectorRow());
+        r.push(urlRow("Page URL"));
+        return r;
+      }
+      case "typed": {
+        const r: DetailRow[] = [];
+        const fieldType = str(d.fieldType); if (fieldType) r.push({ label: "Field type", value: fieldType });
+        r.push(...selectorRow());
+        r.push(urlRow("Page URL"));
+        r.push({ label: "Value typed", value: "Not recorded — privacy policy" });
+        return r;
+      }
+      case "download": {
+        const r: DetailRow[] = [];
+        const filename = str(d.filename); if (filename) r.push({ label: "Filename", value: filename });
+        const mime = str(d.mime); if (mime) r.push({ label: "File type", value: mime });
+        const size = formatBytes(typeof d.fileSize === "number" ? d.fileSize : undefined); if (size) r.push({ label: "Size", value: size });
+        const danger = str(d.danger); if (danger && danger !== "safe") r.push({ label: "Chrome danger flag", value: danger });
+        const iocHash = str(d.iocHash); if (iocHash) r.push({ label: "SHA-256", value: iocHash });
+        r.push(urlRow("Source URL"));
+        return r;
+      }
+      default:
+        return [urlRow("URL")];
     }
-    case "typed": {
-      const rows: DetailRow[] = [];
-      const fieldType = str(d.fieldType); if (fieldType) rows.push({ label: "Field type", value: fieldType });
-      rows.push(urlRow("Page URL"));
-      rows.push({ label: "Value typed", value: "Not recorded — privacy policy" });
-      return rows;
-    }
-    case "download": {
-      const rows: DetailRow[] = [];
-      const filename = str(d.filename); if (filename) rows.push({ label: "Filename", value: filename });
-      const mime = str(d.mime); if (mime) rows.push({ label: "File type", value: mime });
-      const size = formatBytes(typeof d.fileSize === "number" ? d.fileSize : undefined); if (size) rows.push({ label: "Size", value: size });
-      const danger = str(d.danger); if (danger && danger !== "safe") rows.push({ label: "Chrome danger flag", value: danger });
-      const iocHash = str(d.iocHash); if (iocHash) rows.push({ label: "SHA-256", value: iocHash });
-      rows.push(urlRow("Source URL"));
-      return rows;
-    }
-    default:
-      return [urlRow("URL")];
-  }
+  })();
+  return [...rows, ...repeatRows];
 }
 
 function NodeDetailPanel({ title, time, rows, onClose }: { title: string; time?: string; rows: DetailRow[]; onClose: () => void }) {
@@ -193,19 +224,50 @@ const STEP_Y = 78;
 const PAD_X = 70;
 const PAD_Y = 60;
 
+// A run of this many (or more) consecutive steps that look identical on the
+// graph (same action, same displayed host/file — not necessarily the exact
+// same URL) collapses into one node with a "×N" badge, so e.g. 7 clicks
+// scattered across different paths on the same host don't each get their own
+// node. Always computed against the REAL url (ignoring the hidden-urls
+// privacy setting) so privacy mode never makes unrelated hosts look like one
+// repeated host just because they all display as "(hidden)".
+const REPEAT_COLLAPSE_THRESHOLD = 5;
+function groupKey(ev: AttackTraceEvent): string {
+  const n = nodeFromUrl(ev.url, false);
+  return `${ev.kind}::${n.kind}::${n.text}`;
+}
+function groupRepeats(events: AttackTraceEvent[]): DisplayEvent[] {
+  const out: DisplayEvent[] = [];
+  let i = 0;
+  while (i < events.length) {
+    let j = i + 1;
+    while (j < events.length && groupKey(events[j]) === groupKey(events[i])) j++;
+    const runLength = j - i;
+    if (runLength >= REPEAT_COLLAPSE_THRESHOLD) {
+      out.push({ ...events[i], repeatCount: runLength, repeatLastTimestamp: events[j - 1].eventTimestamp });
+    } else {
+      for (let k = i; k < j; k++) out.push(events[k]);
+    }
+    i = j;
+  }
+  return out;
+}
+
 export default function AttackGraphView({ attackTrace, attackUrlsHidden, email, browserInfo }: Props) {
   const rawEvents = (attackTrace || []).filter(e => e.kind !== "detection").sort((a, b) => a.traceOrder - b.traceOrder);
-  // Collapse consecutive events that are the same action on the same target
-  // (e.g. several rapid "click" entries logged for one interaction on the
-  // same page) into a single node — without this, the chain shows the same
-  // "www.youtube.com — click" step repeated several times in a row, which
-  // adds no information and makes the graph look broken rather than like a
-  // real attack chain.
-  const events = rawEvents.filter((ev, i) => {
+  // Stage 1: collapse consecutive events that are the exact same action on
+  // the exact same URL (e.g. several rapid "click" entries logged for one
+  // interaction) — these carry zero extra information.
+  const exactDeduped = rawEvents.filter((ev, i) => {
     if (i === 0) return true;
     const prev = rawEvents[i - 1];
     return !(ev.kind === prev.kind && ev.url === prev.url);
   });
+  // Stage 2: collapse longer runs of same-action-same-looking-target steps
+  // (different URLs on the same host, e.g. many clicks around one site) once
+  // there are 5+ of them in a row, so the graph's length reflects the story
+  // instead of ballooning with visually-identical nodes.
+  const events = groupRepeats(exactDeduped);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(1);
@@ -214,7 +276,16 @@ export default function AttackGraphView({ attackTrace, attackUrlsHidden, email, 
   const [dragging, setDragging] = useState(false);
   const [selected, setSelected] = useState<number | null>(null);
   const dragRef = useRef<{ startX: number; startY: number; panX: number; panY: number } | null>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
   const arrowId = React.useId();
+
+  // The detail panel renders below a 480px-tall canvas — on a short viewport
+  // (e.g. inside the drawer modal) it can open out of view entirely, which
+  // looks exactly like "clicking a node does nothing". Scroll it into view
+  // every time a new node is selected.
+  useEffect(() => {
+    if (selected !== null) panelRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }, [selected]);
 
   const nodeCount = events.length + 2; // identity + one per event + terminal Block
   const contentW = PAD_X * 2 + (nodeCount - 1) * STEP_X;
@@ -267,17 +338,20 @@ export default function AttackGraphView({ attackTrace, attackUrlsHidden, email, 
   } catch { /* ignore */ }
 
   // Node + edge specs, left to right in trace order.
-  type NodeSpec = { type: "identity" | "entity" | "block"; kind?: "host" | "file" | "unknown"; text?: string };
+  type NodeSpec = { type: "identity" | "entity" | "block"; kind?: "host" | "file" | "unknown"; text?: string; repeatCount?: number };
   const nodes: NodeSpec[] = [
     { type: "identity" },
     ...events.map(ev => {
       const n = nodeFromUrl(ev.url, attackUrlsHidden);
-      return { type: "entity" as const, kind: n.kind, text: n.text };
+      return { type: "entity" as const, kind: n.kind, text: n.text, repeatCount: ev.repeatCount };
     }),
     { type: "block" },
   ];
   const edges = [
-    ...events.map(ev => EDGE_META[ev.kind] ?? { ...DEFAULT_EDGE, label: ev.kind }),
+    ...events.map(ev => {
+      const base = EDGE_META[ev.kind] ?? { ...DEFAULT_EDGE, label: ev.kind };
+      return ev.repeatCount && ev.repeatCount > 1 ? { ...base, label: `${base.label} ×${ev.repeatCount}` } : base;
+    }),
     { label: blockEdgeLabel, color: "#71717a", icon: null as React.ReactNode },
   ];
   const positions = nodes.map((_, i) => ({ x: PAD_X + i * STEP_X, y: PAD_Y + i * STEP_Y }));
@@ -384,7 +458,7 @@ export default function AttackGraphView({ attackTrace, attackUrlsHidden, email, 
                   key={i} onClick={() => setSelected(i)} title="Click for details"
                   style={{ position: "absolute", left: p.x, top: p.y, transform: "translate(-50%,-50%)", cursor: "pointer", borderRadius: 8, boxShadow: ring }}
                 >
-                  <EntityNode kind={n.kind!} text={n.text!} hidden={attackUrlsHidden} />
+                  <EntityNode kind={n.kind!} text={n.text!} hidden={attackUrlsHidden} repeatCount={n.repeatCount} />
                 </div>
               );
             })}
@@ -412,44 +486,49 @@ export default function AttackGraphView({ attackTrace, attackUrlsHidden, email, 
         </div>
       </div>
 
-      {selected !== null && (() => {
-        if (selected === 0) {
-          return (
-            <NodeDetailPanel
-              title="Identity"
-              time={events[0] ? `Chain started ${formatEventTime(events[0].eventTimestamp)}` : undefined}
-              rows={[
-                { label: "User", value: email || "Not available" },
-                { label: "Steps in chain", value: String(events.length) },
-              ]}
-              onClose={() => setSelected(null)}
-            />
-          );
-        }
-        if (selected === nodes.length - 1) {
-          return (
-            <NodeDetailPanel
-              title="Block"
-              time={lastTime ? `Blocked at ${lastTime}` : undefined}
-              rows={[
-                { label: "Policy", value: blockEdgeLabel },
-                { label: "Trigger", value: lastKind ? String(lastKind) : "—" },
-              ]}
-              onClose={() => setSelected(null)}
-            />
-          );
-        }
-        const ev = events[selected - 1];
-        if (!ev) return null;
-        return (
-          <NodeDetailPanel
-            title={`${ev.kind.charAt(0).toUpperCase()}${ev.kind.slice(1)} — step ${selected} of ${events.length}`}
-            time={formatEventTime(ev.eventTimestamp)}
-            rows={eventDetailRows(ev, attackUrlsHidden)}
-            onClose={() => setSelected(null)}
-          />
-        );
-      })()}
+      {selected !== null && (
+        <div ref={panelRef}>
+          {(() => {
+            if (selected === 0) {
+              return (
+                <NodeDetailPanel
+                  title="Identity"
+                  time={events[0] ? `Chain started ${formatEventTime(events[0].eventTimestamp)}` : undefined}
+                  rows={[
+                    { label: "User", value: email || "Not available" },
+                    { label: "Steps in chain", value: String(events.length) },
+                  ]}
+                  onClose={() => setSelected(null)}
+                />
+              );
+            }
+            if (selected === nodes.length - 1) {
+              return (
+                <NodeDetailPanel
+                  title="Block"
+                  time={lastTime ? `Blocked at ${lastTime}` : undefined}
+                  rows={[
+                    { label: "Policy", value: blockEdgeLabel },
+                    { label: "Trigger", value: lastKind ? String(lastKind) : "—" },
+                  ]}
+                  onClose={() => setSelected(null)}
+                />
+              );
+            }
+            const ev = events[selected - 1];
+            if (!ev) return null;
+            const kindLabel = `${ev.kind.charAt(0).toUpperCase()}${ev.kind.slice(1)}${ev.repeatCount && ev.repeatCount > 1 ? ` ×${ev.repeatCount}` : ""}`;
+            return (
+              <NodeDetailPanel
+                title={`${kindLabel} — step ${selected} of ${events.length}`}
+                time={formatEventTime(ev.eventTimestamp)}
+                rows={eventDetailRows(ev, attackUrlsHidden)}
+                onClose={() => setSelected(null)}
+              />
+            );
+          })()}
+        </div>
+      )}
 
       {lastTime && <div style={{ fontSize: 10.5, color: "#a1a1aa", marginTop: 10 }}>{lastTime}</div>}
       {attackUrlsHidden && (
