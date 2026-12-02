@@ -1,5 +1,5 @@
 "use client";
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useLayoutEffect, useRef, useState } from "react";
 import type { AttackTraceEvent, BrowserInfo } from "@/components/dashboard/IncidentReportLayout";
 import { EmptyBoxIcon } from "@/components/dashboard/CardLoader";
 
@@ -186,7 +186,7 @@ function eventDetailRows(ev: DisplayEvent, hidden: boolean): DetailRow[] {
 
 function NodeDetailPanel({ title, time, rows, onClose }: { title: string; time?: string; rows: DetailRow[]; onClose: () => void }) {
   return (
-    <div style={{ marginTop: 10, border: "1px solid #e4e4e7", borderRadius: 10, padding: "12px 14px", background: "#fafafa" }}>
+    <div>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
         <span style={{ fontSize: 12, fontWeight: 700, color: "#18181b" }}>{title}</span>
         <button
@@ -287,16 +287,7 @@ export default function AttackGraphView({ attackTrace, attackUrlsHidden, email, 
   const [dragging, setDragging] = useState(false);
   const [selected, setSelected] = useState<number | null>(null);
   const dragRef = useRef<{ startX: number; startY: number; panX: number; panY: number } | null>(null);
-  const panelRef = useRef<HTMLDivElement>(null);
   const arrowId = React.useId();
-
-  // The detail panel renders below a 480px-tall canvas — on a short viewport
-  // (e.g. inside the drawer modal) it can open out of view entirely, which
-  // looks exactly like "clicking a node does nothing". Scroll it into view
-  // every time a new node is selected.
-  useEffect(() => {
-    if (selected !== null) panelRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-  }, [selected]);
 
   const nodeCount = events.length + 2; // identity + one per event + terminal Block
   const contentW = PAD_X * 2 + (nodeCount - 1) * STEP_X;
@@ -382,6 +373,25 @@ export default function AttackGraphView({ attackTrace, attackUrlsHidden, email, 
   ];
   const positions = nodes.map((_, i) => ({ x: PAD_X + i * STEP_X, y: PAD_Y + i * STEP_Y }));
 
+  // The detail panel is a popover anchored to the selected node's on-screen
+  // position (not a block below the whole graph) — computed from the node's
+  // content-space coordinates through the current pan/zoom, same as the node
+  // itself is positioned, and flipped above/below so it stays inside the
+  // fixed-height canvas instead of being clipped by its overflow:hidden.
+  const canvasW = containerRef.current?.clientWidth || 640;
+  const POPUP_W = Math.min(290, canvasW - 16);
+  const CANVAS_H = 480;
+  const POPUP_GAP = 14;
+  const selPos = selected !== null ? positions[selected] : null;
+  const popupAnchorX = selPos ? selPos.x * scale + pan.x : 0;
+  const popupAnchorY = selPos ? selPos.y * scale + pan.y : 0;
+  const popupOpensUpward = popupAnchorY > CANVAS_H * 0.55;
+  const popupLeft = Math.max(8, Math.min(popupAnchorX - POPUP_W / 2, canvasW - POPUP_W - 8));
+  const popupMaxH = popupOpensUpward
+    ? Math.max(140, popupAnchorY - POPUP_GAP - 8)
+    : Math.max(140, CANVAS_H - popupAnchorY - POPUP_GAP - 8);
+  const popupArrowLeft = Math.max(10, Math.min(popupAnchorX - popupLeft - 7, POPUP_W - 24));
+
   return (
     <div>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 10, flexWrap: "wrap" }}>
@@ -412,6 +422,7 @@ export default function AttackGraphView({ attackTrace, attackUrlsHidden, email, 
       >
         <div
           onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerLeave={onPointerUp}
+          onClick={(e) => { if (!(e.target as HTMLElement).closest("[data-graph-node]")) setSelected(null); }}
           style={{ position: "absolute", inset: 0, cursor: locked ? "default" : dragging ? "grabbing" : "grab" }}
         >
           <div style={{
@@ -454,7 +465,7 @@ export default function AttackGraphView({ attackTrace, attackUrlsHidden, email, 
               if (n.type === "identity") {
                 return (
                   <div
-                    key={i} data-graph-node onClick={() => setSelected(i)} title="Click for details"
+                    key={i} data-graph-node onClick={() => setSelected(s => (s === i ? null : i))} title="Click for details"
                     style={{ position: "absolute", left: p.x, top: p.y, transform: "translate(-50%,-50%)", display: "flex", flexDirection: "column", alignItems: "center", width: 130, cursor: "pointer" }}
                   >
                     <div style={{ width: 42, height: 42, borderRadius: "50%", border: "2px solid #2563eb33", background: "#eff6ff", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, boxShadow: ring }}>
@@ -467,7 +478,7 @@ export default function AttackGraphView({ attackTrace, attackUrlsHidden, email, 
               if (n.type === "block") {
                 return (
                   <div
-                    key={i} data-graph-node onClick={() => setSelected(i)} title="Click for details"
+                    key={i} data-graph-node onClick={() => setSelected(s => (s === i ? null : i))} title="Click for details"
                     style={{
                       position: "absolute", left: p.x, top: p.y, transform: "translate(-50%,-50%)",
                       display: "flex", alignItems: "center", gap: 6, padding: "8px 14px", borderRadius: 8,
@@ -481,7 +492,7 @@ export default function AttackGraphView({ attackTrace, attackUrlsHidden, email, 
               }
               return (
                 <div
-                  key={i} data-graph-node onClick={() => setSelected(i)} title="Click for details"
+                  key={i} data-graph-node onClick={() => setSelected(s => (s === i ? null : i))} title="Click for details"
                   style={{ position: "absolute", left: p.x, top: p.y, transform: "translate(-50%,-50%)", cursor: "pointer", borderRadius: 8, boxShadow: ring }}
                 >
                   <EntityNode kind={n.kind!} text={n.text!} hidden={attackUrlsHidden} repeatCount={n.repeatCount} />
@@ -510,54 +521,77 @@ export default function AttackGraphView({ attackTrace, attackUrlsHidden, email, 
         <div style={{ position: "absolute", right: 10, bottom: 10, fontSize: 10.5, color: "#a1a1aa", background: "#ffffffcc", padding: "4px 9px", borderRadius: 20, border: "1px solid #ededf0" }}>
           Left to Right
         </div>
-      </div>
 
-      {selected !== null && (
-        <div ref={panelRef}>
-          {(() => {
-            if (selected === 0) {
+        {selected !== null && selPos && (
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            style={{
+              position: "absolute",
+              left: popupLeft,
+              width: POPUP_W,
+              maxHeight: popupMaxH,
+              overflowY: "auto",
+              zIndex: 30,
+              background: "#ffffff",
+              border: "1px solid #e4e4e7",
+              borderRadius: 10,
+              boxShadow: "0 10px 28px rgba(24,24,27,0.14), 0 2px 8px rgba(24,24,27,0.06)",
+              padding: "12px 14px",
+              ...(popupOpensUpward ? { bottom: CANVAS_H - popupAnchorY + POPUP_GAP } : { top: popupAnchorY + POPUP_GAP }),
+            }}
+          >
+            <div style={{
+              position: "absolute", left: popupArrowLeft, width: 12, height: 12, background: "#ffffff",
+              transform: "rotate(45deg)",
+              ...(popupOpensUpward
+                ? { bottom: -6, borderBottom: "1px solid #e4e4e7", borderRight: "1px solid #e4e4e7" }
+                : { top: -6, borderTop: "1px solid #e4e4e7", borderLeft: "1px solid #e4e4e7" }),
+            }} />
+            {(() => {
+              if (selected === 0) {
+                return (
+                  <NodeDetailPanel
+                    title="Identity"
+                    time={events[0] ? `Chain started ${formatEventTime(events[0].eventTimestamp)}` : undefined}
+                    rows={[
+                      { label: "User", value: email || "Not available" },
+                      { label: "Steps in chain", value: String(events.length) },
+                    ]}
+                    onClose={() => setSelected(null)}
+                  />
+                );
+              }
+              if (selected === nodes.length - 1) {
+                return (
+                  <NodeDetailPanel
+                    title="Block"
+                    time={lastTime ? `Blocked at ${lastTime}` : undefined}
+                    rows={[
+                      { label: "Policy", value: blockEdgeLabel },
+                      { label: "Trigger", value: lastKind ? String(lastKind) : "—" },
+                    ]}
+                    onClose={() => setSelected(null)}
+                  />
+                );
+              }
+              const ev = events[selected - 1];
+              if (!ev) return null;
+              const uniformRepeat = !!ev.repeatCount && ev.repeatCount > 1 && ev.repeatKinds?.length === 1;
+              const mixedRepeat = !!ev.repeatCount && ev.repeatCount > 1 && (ev.repeatKinds?.length ?? 0) > 1;
+              const baseKind = mixedRepeat ? "Activity" : `${ev.kind.charAt(0).toUpperCase()}${ev.kind.slice(1)}`;
+              const kindLabel = `${baseKind}${uniformRepeat || mixedRepeat ? ` ×${ev.repeatCount}` : ""}`;
               return (
                 <NodeDetailPanel
-                  title="Identity"
-                  time={events[0] ? `Chain started ${formatEventTime(events[0].eventTimestamp)}` : undefined}
-                  rows={[
-                    { label: "User", value: email || "Not available" },
-                    { label: "Steps in chain", value: String(events.length) },
-                  ]}
+                  title={`${kindLabel} — step ${selected} of ${events.length}`}
+                  time={formatEventTime(ev.eventTimestamp)}
+                  rows={eventDetailRows(ev, attackUrlsHidden)}
                   onClose={() => setSelected(null)}
                 />
               );
-            }
-            if (selected === nodes.length - 1) {
-              return (
-                <NodeDetailPanel
-                  title="Block"
-                  time={lastTime ? `Blocked at ${lastTime}` : undefined}
-                  rows={[
-                    { label: "Policy", value: blockEdgeLabel },
-                    { label: "Trigger", value: lastKind ? String(lastKind) : "—" },
-                  ]}
-                  onClose={() => setSelected(null)}
-                />
-              );
-            }
-            const ev = events[selected - 1];
-            if (!ev) return null;
-            const uniformRepeat = !!ev.repeatCount && ev.repeatCount > 1 && ev.repeatKinds?.length === 1;
-            const mixedRepeat = !!ev.repeatCount && ev.repeatCount > 1 && (ev.repeatKinds?.length ?? 0) > 1;
-            const baseKind = mixedRepeat ? "Activity" : `${ev.kind.charAt(0).toUpperCase()}${ev.kind.slice(1)}`;
-            const kindLabel = `${baseKind}${uniformRepeat || mixedRepeat ? ` ×${ev.repeatCount}` : ""}`;
-            return (
-              <NodeDetailPanel
-                title={`${kindLabel} — step ${selected} of ${events.length}`}
-                time={formatEventTime(ev.eventTimestamp)}
-                rows={eventDetailRows(ev, attackUrlsHidden)}
-                onClose={() => setSelected(null)}
-              />
-            );
-          })()}
-        </div>
-      )}
+            })()}
+          </div>
+        )}
+      </div>
 
       {lastTime && <div style={{ fontSize: 10.5, color: "#a1a1aa", marginTop: 10 }}>{lastTime}</div>}
       {attackUrlsHidden && (
