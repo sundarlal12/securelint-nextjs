@@ -155,10 +155,11 @@ const ShieldKeyIcon: IconFn = ({ size, color }) => (
   </svg>
 );
 
-type Bucket = "pii" | "email" | "card" | "network" | "link" | "chat" | "monitoring" | "ai" | "server" | "branch" | "credential" | "database";
+type Bucket = "pii" | "phone" | "email" | "card" | "network" | "link" | "chat" | "monitoring" | "ai" | "server" | "branch" | "credential" | "database";
 
 const BUCKET_ICON: Record<Exclude<Bucket, "database">, { icon: IconFn; bg: string; fg: string }> = {
   pii:         { icon: IdCardIcon,   bg: "#78350f", fg: "#fdba74" },
+  phone:       { icon: PhoneIcon,    bg: "#78350f", fg: "#fdba74" },
   email:       { icon: EmailIcon,    bg: "#78350f", fg: "#fdba74" },
   card:        { icon: CardIcon,     bg: "#78350f", fg: "#fdba74" },
   network:     { icon: NetworkIcon,  bg: "#1e293b", fg: "#7dd3fc" },
@@ -175,7 +176,7 @@ const BUCKET_ICON: Record<Exclude<Bucket, "database">, { icon: IconFn; bg: strin
 // so an org's own CUSTOM pattern (e.g. "INDIAN_MOBILE", category "pii") gets
 // a sensible icon too, not just our built-in detectors.
 const KEYWORD_BUCKET: { match: RegExp; bucket: Bucket }[] = [
-  { match: /MOBILE|PHONE_NUMBER|\bPHONE\b/i, bucket: "pii" },
+  { match: /MOBILE|PHONE_NUMBER|\bPHONE\b/i, bucket: "phone" },
   { match: /\bEMAIL\b/i,                     bucket: "email" },
   { match: /CREDIT_CARD|\bCARD\b/i,          bucket: "card" },
   { match: /AADHAAR|\bSSN\b|PASSPORT|NATIONAL_ID|PAN_CARD/i, bucket: "pii" },
