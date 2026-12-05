@@ -260,8 +260,27 @@ export function DonutStat({
     // slice names and percentages ring the chart instead of listing below it.
     const PAD = 92; // room for the longest label + its leader line
     const total2x = c + PAD;
+    // Two adjacent slices that are both small (e.g. 1% and 4%) land at
+    // almost the same angle, so their labels would sit on top of each other
+    // if placed purely by angle — this is what was actually happening.
+    // LABEL_GAP is the minimum vertical room a two-line label (name +
+    // percentage) needs; resolveCollisions nudges same-side labels apart
+    // along y while each leader line still starts from the slice's true
+    // position on the ring (p1 is never adjusted, only the label end is).
+    const LABEL_GAP = 28;
+    function resolveCollisions(items: { idx: number; y: number }[]): { idx: number; y: number }[] {
+      const ys = items.map((it) => it.y);
+      for (let i = 1; i < ys.length; i++) {
+        if (ys[i] - ys[i - 1] < LABEL_GAP) ys[i] = ys[i - 1] + LABEL_GAP;
+      }
+      for (let i = ys.length - 2; i >= 0; i--) {
+        if (ys[i + 1] - ys[i] < LABEL_GAP) ys[i] = ys[i + 1] - LABEL_GAP;
+      }
+      return items.map((it, i) => ({ ...it, y: ys[i] }));
+    }
+
     let cursor = 0;
-    const labels = slices.map((s) => {
+    const raw = slices.map((s, idx) => {
       const frac = s.value / total;
       const midFrac = cursor + frac / 2;
       cursor += frac;
@@ -269,11 +288,23 @@ export function DonutStat({
       const rad = (angle * Math.PI) / 180;
       const dx = Math.cos(rad), dy = Math.sin(rad);
       const onRight = dx >= 0;
-      const p1 = { x: c + dx * (r + 9), y: c + dy * (r + 9) };   // ring edge
-      const p2 = { x: c + dx * (r + 26), y: c + dy * (r + 26) }; // elbow
-      const p3 = { x: p2.x + (onRight ? 16 : -16), y: p2.y };     // horizontal run to the label
+      const p1 = { x: c + dx * (r + 9), y: c + dy * (r + 9) };   // ring edge — the slice's true position, never adjusted
+      const idealY = c + dy * (r + 26);
       const pct = Math.round(frac * 100);
-      return { ...s, p1, p2, p3, onRight, pct };
+      return { ...s, idx, dx, onRight, p1, idealY, pct };
+    });
+    const resolvedByIdx = new Map<number, number>();
+    for (const onRight of [true, false]) {
+      const side = raw.filter((l) => l.onRight === onRight).sort((a, b) => a.idealY - b.idealY);
+      for (const { idx, y } of resolveCollisions(side.map((l) => ({ idx: l.idx, y: l.idealY })))) {
+        resolvedByIdx.set(idx, y);
+      }
+    }
+    const labels = raw.map((l) => {
+      const y = resolvedByIdx.get(l.idx) ?? l.idealY;
+      const p2 = { x: c + l.dx * (r + 26), y };            // elbow, at the collision-resolved height
+      const p3 = { x: p2.x + (l.onRight ? 16 : -16), y };  // horizontal run to the label
+      return { ...l, p2, p3 };
     });
 
     return (
