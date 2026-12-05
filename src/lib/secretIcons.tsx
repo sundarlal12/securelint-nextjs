@@ -157,19 +157,23 @@ const ShieldKeyIcon: IconFn = ({ size, color }) => (
 
 type Bucket = "pii" | "phone" | "email" | "card" | "network" | "link" | "chat" | "monitoring" | "ai" | "server" | "branch" | "credential" | "database";
 
+// Same dark-badge/white-glyph look as the existing vendor badges (JWT/Slack/
+// Docker etc. all use a near-black background with a light icon) — kept
+// uniform across every bucket rather than giving PII types their own accent
+// colour, so the whole row of icons reads as one consistent icon set.
 const BUCKET_ICON: Record<Exclude<Bucket, "database">, { icon: IconFn; bg: string; fg: string }> = {
-  pii:         { icon: IdCardIcon,   bg: "#78350f", fg: "#fdba74" },
-  phone:       { icon: PhoneIcon,    bg: "#78350f", fg: "#fdba74" },
-  email:       { icon: EmailIcon,    bg: "#78350f", fg: "#fdba74" },
-  card:        { icon: CardIcon,     bg: "#78350f", fg: "#fdba74" },
-  network:     { icon: NetworkIcon,  bg: "#1e293b", fg: "#7dd3fc" },
-  link:        { icon: LinkIcon,     bg: "#1e293b", fg: "#a5b4fc" },
-  chat:        { icon: ChatIcon,     bg: "#1e293b", fg: "#a5b4fc" },
-  monitoring:  { icon: PulseIcon,    bg: "#1e293b", fg: "#86efac" },
-  ai:          { icon: SparkleIcon,  bg: "#1e293b", fg: "#c4b5fd" },
-  server:      { icon: ServerIcon,   bg: "#1e293b", fg: "#a5b4fc" },
-  branch:      { icon: BranchIcon,   bg: "#1e293b", fg: "#a5b4fc" },
-  credential:  { icon: ShieldKeyIcon, bg: "#1a1a1a", fg: "#94a3b8" },
+  pii:         { icon: IdCardIcon,   bg: "#1a1a1a", fg: "#ffffff" },
+  phone:       { icon: PhoneIcon,    bg: "#1a1a1a", fg: "#ffffff" },
+  email:       { icon: EmailIcon,    bg: "#1a1a1a", fg: "#ffffff" },
+  card:        { icon: CardIcon,     bg: "#1a1a1a", fg: "#ffffff" },
+  network:     { icon: NetworkIcon,  bg: "#1a1a1a", fg: "#ffffff" },
+  link:        { icon: LinkIcon,     bg: "#1a1a1a", fg: "#ffffff" },
+  chat:        { icon: ChatIcon,     bg: "#1a1a1a", fg: "#ffffff" },
+  monitoring:  { icon: PulseIcon,    bg: "#1a1a1a", fg: "#ffffff" },
+  ai:          { icon: SparkleIcon,  bg: "#1a1a1a", fg: "#ffffff" },
+  server:      { icon: ServerIcon,   bg: "#1a1a1a", fg: "#ffffff" },
+  branch:      { icon: BranchIcon,   bg: "#1a1a1a", fg: "#ffffff" },
+  credential:  { icon: ShieldKeyIcon, bg: "#1a1a1a", fg: "#ffffff" },
 };
 
 // Keyword match on the type's NAME — checked before the static table below,
