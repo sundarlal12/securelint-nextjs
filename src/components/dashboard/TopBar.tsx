@@ -3,9 +3,10 @@ import { useState, useRef, useEffect, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Search, Bell, ChevronDown, Menu } from "lucide-react";
-import { fetchProfile } from "@/lib/adminApi";
+import { fetchProfile, fetchLiveThreats } from "@/lib/adminApi";
 import { T, STATUS, TONE } from "@/lib/dashboardTheme";
 import { searchDashboard } from "@/lib/dashboardSearch";
+import { threatName, relativeTime, statusFor, shortDevice, type RawIncident } from "@/components/dashboard/cards/LiveIncidentTable";
 
 interface TopBarProps {
   title: string;
@@ -24,13 +25,32 @@ const redDot = STATUS.red;
 const dropBg = T.surface;
 const dropBorder = T.border;
 
-const notifications = [
-  { id: 1, title: "Critical: AWS Key exposed in repo", desc: "Detected in acme/backend — 2 min ago", read: false, severity: STATUS.red },
-  { id: 2, title: "Phishing email blocked", desc: "Sender: security@paypal-alert.io — 15 min ago", read: false, severity: STATUS.amber },
-  { id: 3, title: "DLP: Sensitive file shared externally", desc: "finance_report.xlsx — 1 hour ago", read: true, severity: STATUS.amber },
-  { id: 4, title: "New integration connected", desc: "Jenkins pipeline linked — 3 hours ago", read: true, severity: STATUS.green },
-  { id: 5, title: "Weekly compliance report ready", desc: "SOC2 score improved to 94% — Yesterday", read: true, severity: STATUS.teal },
-];
+interface NotifItem { id: string; title: string; desc: string; read: boolean; severity: string }
+
+// Which notification IDs the admin has already seen — there's no backend
+// concept of read/unread for this feed, so it's tracked locally per browser.
+// Capped so a long-lived session doesn't grow this without bound.
+const NOTIF_READ_KEY = "sl_notif_read_ids";
+const NOTIF_READ_CAP = 200;
+function loadReadIds(): Set<string> {
+  if (typeof window === "undefined") return new Set();
+  try { return new Set(JSON.parse(localStorage.getItem(NOTIF_READ_KEY) || "[]")); } catch { return new Set(); }
+}
+function saveReadIds(ids: Set<string>) {
+  try {
+    const arr = [...ids].slice(-NOTIF_READ_CAP);
+    localStorage.setItem(NOTIF_READ_KEY, JSON.stringify(arr));
+  } catch { /* storage unavailable — read-state just won't persist */ }
+}
+
+// A short, relevant context string per notification kind — the page/host
+// involved, or who it happened to, whichever is actually present.
+function notifDesc(raw: RawIncident): string {
+  const host = (() => { try { return raw.tab_url ? new URL(raw.tab_url).hostname : null; } catch { return null; } })();
+  const context = host || raw.user_email || shortDevice(raw.browser_id);
+  const when = relativeTime(raw.timestamp);
+  return context && context !== "—" ? `${context} — ${when}` : when;
+}
 
 
 function useClickOutside(ref: React.RefObject<HTMLDivElement | null>, handler: () => void) {
@@ -59,6 +79,44 @@ export default function TopBar({ title, onMenuClick }: TopBarProps) {
   const [open, setOpen] = useState<OpenDrop>(null);
   const dropRef = useRef<HTMLDivElement>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
+
+  // ── Notifications — real recent activity across every detection kind
+  // (secrets, phishing, email DLP, extension blocks), not one fixed type.
+  const [rawNotifs, setRawNotifs] = useState<RawIncident[]>([]);
+  const [readIds, setReadIds] = useState<Set<string>>(() => new Set());
+  const [notifLoaded, setNotifLoaded] = useState(false);
+
+  useEffect(() => {
+    setReadIds(loadReadIds());
+    fetchLiveThreats(8)
+      .then((d) => {
+        const raw = d as Record<string, unknown> | null;
+        const list = Array.isArray(raw) ? raw : ((raw?.incidents ?? []) as RawIncident[]);
+        setRawNotifs(list);
+      })
+      .catch(() => {})
+      .finally(() => setNotifLoaded(true));
+  }, []);
+
+  const notifications: NotifItem[] = rawNotifs.map((raw, i) => {
+    const id = String(raw.id ?? `${raw.secret_type ?? "unknown"}-${raw.timestamp ?? i}`);
+    return {
+      id,
+      title: threatName(raw),
+      desc: notifDesc(raw),
+      read: readIds.has(id),
+      severity: statusFor(raw.action, raw.severity).color,
+    };
+  });
+
+  function markRead(ids: string[]) {
+    setReadIds(prev => {
+      const next = new Set(prev);
+      ids.forEach(id => next.add(id));
+      saveReadIds(next);
+      return next;
+    });
+  }
 
   // ── Search ────────────────────────────────────────────────────────────────
   const searchRef = useRef<HTMLInputElement>(null);
@@ -282,11 +340,21 @@ export default function TopBar({ title, onMenuClick }: TopBarProps) {
             <div style={{ ...dropStyle, width: 360 }}>
               <div style={{ padding: "14px 16px", borderBottom: `1px solid ${dropBorder}`, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                 <span style={{ fontSize: 13, fontWeight: 650, color: textPrimary }}>Notifications</span>
-                <span style={{ fontSize: 11, color: textMuted, fontWeight: 550, cursor: "pointer", textDecoration: "underline", textUnderlineOffset: 2 }}>Mark all read</span>
+                {unreadCount > 0 && (
+                  <span onClick={() => markRead(notifications.map(n => n.id))}
+                    style={{ fontSize: 11, color: textMuted, fontWeight: 550, cursor: "pointer", textDecoration: "underline", textUnderlineOffset: 2 }}>
+                    Mark all read
+                  </span>
+                )}
               </div>
               <div className="dash-scroll" style={{ maxHeight: 340, overflowY: "auto" }}>
-                {notifications.map(n => (
-                  <div key={n.id} style={{ display: "flex", gap: 10, padding: "12px 16px", borderBottom: `1px solid ${dropBorder}`, background: n.read ? "transparent" : T.inset, cursor: "pointer", transition: "background .15s" }}
+                {notifications.length === 0 ? (
+                  <div style={{ padding: "22px 16px", textAlign: "center", fontSize: 12, color: textDim }}>
+                    {notifLoaded ? "No recent activity." : "Loading…"}
+                  </div>
+                ) : notifications.map(n => (
+                  <div key={n.id} onClick={() => markRead([n.id])}
+                    style={{ display: "flex", gap: 10, padding: "12px 16px", borderBottom: `1px solid ${dropBorder}`, background: n.read ? "transparent" : T.inset, cursor: "pointer", transition: "background .15s" }}
                     onMouseEnter={e => e.currentTarget.style.background = hoverBg}
                     onMouseLeave={e => e.currentTarget.style.background = n.read ? "transparent" : T.inset}>
                     {/* Unread carries a severity-coloured dot; read rows go grey. */}
@@ -299,7 +367,10 @@ export default function TopBar({ title, onMenuClick }: TopBarProps) {
                 ))}
               </div>
               <div style={{ padding: "11px 16px", borderTop: `1px solid ${dropBorder}`, textAlign: "center" }}>
-                <span style={{ fontSize: 12, color: textPrimary, fontWeight: 560, cursor: "pointer" }}>View all notifications →</span>
+                <span onClick={() => { setOpen(null); router.push("/dashboard/live-threats"); }}
+                  style={{ fontSize: 12, color: textPrimary, fontWeight: 560, cursor: "pointer" }}>
+                  View all notifications →
+                </span>
               </div>
             </div>
           )}

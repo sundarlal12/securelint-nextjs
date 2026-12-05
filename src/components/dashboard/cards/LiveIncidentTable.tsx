@@ -22,7 +22,7 @@ interface Props {
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-function threatName(raw: RawIncident): string {
+export function threatName(raw: RawIncident): string {
   const st = (raw.secret_type ?? "").toLowerCase();
   if (st === "url_visit" || st === "phishing") return "Phishing Page Blocked";
   if (st === "email_recipient")               return "Email DLP Alert";
@@ -31,12 +31,12 @@ function threatName(raw: RawIncident): string {
   return label.charAt(0) + label.slice(1).toLowerCase() + " Detected";
 }
 
-function shortDevice(browserId?: string): string {
+export function shortDevice(browserId?: string): string {
   if (!browserId || browserId === "unknown") return "—";
   return browserId.slice(0, 10) + (browserId.length > 10 ? "…" : "");
 }
 
-function relativeTime(ts?: string): string {
+export function relativeTime(ts?: string): string {
   if (!ts) return "—";
   try {
     const diff = Date.now() - new Date(ts).getTime();
@@ -50,7 +50,7 @@ function relativeTime(ts?: string): string {
 }
 
 // action → status label + style
-function statusFor(action?: string, severity?: string): { label: string; color: string; bg: string; border: string } {
+export function statusFor(action?: string, severity?: string): { label: string; color: string; bg: string; border: string } {
   const a = (action ?? "").toLowerCase();
   const s = (severity ?? "").toLowerCase();
   if (a === "blocked") return { label: "Blocked",     color: "#dc2626", bg: "#fef2f2", border: "#fecaca" };
