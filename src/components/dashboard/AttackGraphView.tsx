@@ -154,6 +154,15 @@ function formatEventTime(iso: string | undefined): string {
   } catch { return iso; }
 }
 
+// Compact clock-only time for the scrubber bar — the full date is already
+// shown in "Started"/"Blocked" below the canvas, repeating it per-step here
+// would just be noise.
+function formatClockTime(ms: number): string {
+  try {
+    return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  } catch { return "—"; }
+}
+
 type DetailRow = { label: string; value: string };
 
 // A run of 5+ consecutive steps that are the same action on the same-looking
@@ -363,6 +372,8 @@ export default function AttackGraphView({ attackTrace, attackUrlsHidden, email, 
   const [selected, setSelected] = useState<number | null>(null);
   const dragRef = useRef<{ startX: number; startY: number; panX: number; panY: number } | null>(null);
   const arrowId = React.useId();
+  const scrubTrackRef = useRef<HTMLDivElement>(null);
+  const [scrubDragging, setScrubDragging] = useState(false);
 
   const nodeCount = events.length + 2; // identity + one per event + terminal Block
   const contentW = PAD_X * 2 + (nodeCount - 1) * STEP_X;
@@ -473,8 +484,71 @@ export default function AttackGraphView({ attackTrace, attackUrlsHidden, email, 
     : Math.max(140, CANVAS_H - popupAnchorY - POPUP_GAP - 8);
   const popupArrowLeft = Math.max(10, Math.min(popupAnchorX - popupLeft - 7, POPUP_W - 24));
 
+  // Scrubber — step through the trace chronologically. Every node gets a
+  // timestamp (identity/block mirror the first/last event's own time, since
+  // neither has one of its own), and scrubbing just moves the SAME `selected`
+  // index the node-click popover already uses — dragging the handle, clicking
+  // the track, or pressing ‹/› all open the identical popover a direct node
+  // click would, no separate UI state to keep in sync.
+  const nodeTimesMs = nodes.map((_, i) => {
+    if (i === 0) return new Date(events[0].eventTimestamp).getTime();
+    if (i === nodes.length - 1) return new Date(events[events.length - 1].eventTimestamp).getTime();
+    return new Date(events[i - 1].eventTimestamp).getTime();
+  });
+  const scrubStartMs = nodeTimesMs[0];
+  const scrubEndMs = nodeTimesMs[nodeTimesMs.length - 1];
+  const scrubIndex = selected ?? nodes.length - 1;
+  const scrubFraction = scrubEndMs === scrubStartMs ? 1 : (nodeTimesMs[scrubIndex] - scrubStartMs) / (scrubEndMs - scrubStartMs);
+  function seekScrubberToClientX(clientX: number) {
+    const el = scrubTrackRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const fraction = rect.width === 0 ? 0 : Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    const target = scrubStartMs + fraction * (scrubEndMs - scrubStartMs);
+    let best = 0, bestDiff = Infinity;
+    nodeTimesMs.forEach((t, i) => {
+      const diff = Math.abs(t - target);
+      if (diff < bestDiff) { bestDiff = diff; best = i; }
+    });
+    setSelected(best);
+  }
+
   return (
     <div>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 12, padding: "8px 12px", background: "#fafafa", border: "1px solid #ededf0", borderRadius: 10 }}>
+        <span style={{ fontSize: 10.5, color: "#71717a", whiteSpace: "nowrap" }}>{formatClockTime(scrubStartMs)}</span>
+        <div
+          ref={scrubTrackRef}
+          onPointerDown={(e) => {
+            setScrubDragging(true);
+            (e.currentTarget as Element).setPointerCapture(e.pointerId);
+            seekScrubberToClientX(e.clientX);
+          }}
+          onPointerMove={(e) => { if (scrubDragging) seekScrubberToClientX(e.clientX); }}
+          onPointerUp={() => setScrubDragging(false)}
+          onPointerLeave={() => setScrubDragging(false)}
+          title="Drag or click to step through this trace"
+          style={{ position: "relative", flex: 1, height: 6, background: "#e4e4e7", borderRadius: 3, cursor: "pointer" }}
+        >
+          <div style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: `${scrubFraction * 100}%`, background: "#2563eb", borderRadius: 3 }} />
+          <div style={{
+            position: "absolute", top: "50%", left: `${scrubFraction * 100}%`, width: 12, height: 12, borderRadius: "50%",
+            background: "#2563eb", border: "2px solid #ffffff", boxShadow: "0 1px 3px rgba(0,0,0,0.3)", transform: "translate(-50%,-50%)",
+          }} />
+        </div>
+        <button type="button" onClick={() => setSelected(Math.max(0, scrubIndex - 1))} disabled={scrubIndex <= 0}
+          title="Previous step"
+          style={{ border: "1px solid #e4e4e7", background: "#ffffff", borderRadius: 6, width: 22, height: 22, display: "flex", alignItems: "center", justifyContent: "center", cursor: scrubIndex <= 0 ? "default" : "pointer", opacity: scrubIndex <= 0 ? 0.4 : 1, color: "#52525b", fontSize: 13, padding: 0 }}
+        >‹</button>
+        <span style={{ fontSize: 10.5, color: "#3f3f46", fontWeight: 600, whiteSpace: "nowrap", minWidth: 68, textAlign: "center" }}>
+          {formatClockTime(nodeTimesMs[scrubIndex])}
+        </span>
+        <button type="button" onClick={() => setSelected(Math.min(nodes.length - 1, scrubIndex + 1))} disabled={scrubIndex >= nodes.length - 1}
+          title="Next step"
+          style={{ border: "1px solid #e4e4e7", background: "#ffffff", borderRadius: 6, width: 22, height: 22, display: "flex", alignItems: "center", justifyContent: "center", cursor: scrubIndex >= nodes.length - 1 ? "default" : "pointer", opacity: scrubIndex >= nodes.length - 1 ? 0.4 : 1, color: "#52525b", fontSize: 13, padding: 0 }}
+        >›</button>
+      </div>
+
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 10, flexWrap: "wrap" }}>
         <div style={{ fontSize: 11, color: "#a1a1aa" }}>
           The sequence of events that led to this block, reconstructed from the browser extension&apos;s local activity log.
