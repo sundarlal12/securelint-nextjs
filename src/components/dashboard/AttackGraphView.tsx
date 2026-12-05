@@ -52,6 +52,38 @@ function PersonIcon() {
   );
 }
 
+// Which OS the identity's browser session ran on — a small recognizable
+// glyph beats repeating the "macOS"/"Windows" text that's already in the
+// header line; a device without a known brand mark (Linux, Android, iOS,
+// ChromeOS) gets a generic monitor glyph instead of a guessed logo.
+function OsIcon({ os }: { os?: string }) {
+  const o = (os || "").toLowerCase();
+  if (!o) return null;
+  if (o.includes("mac")) {
+    return (
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="#6b7280">
+        <path d="M16.37 1.43c0 1.14-.49 2.27-1.18 3.08-.74.9-1.99 1.59-3.01 1.51-.12-1.14.44-2.33 1.15-3.06.78-.9 2.07-1.52 3.04-1.53zm4.56 16.44c-.66 1.52-1.47 3-2.66 4.42-1.1 1.3-2.19 2.57-3.9 2.6-1.63.03-2.16-.98-4.03-.98s-2.46.95-4.03.98c-1.7.03-3-1.45-4.1-2.74-2.23-2.61-3.94-7.36-1.64-10.57 1.14-1.59 3.18-2.6 5.38-2.63 1.62-.03 3.15 1.09 4.14 1.09.98 0 2.83-1.35 4.78-1.15.81.03 3.08.33 4.54 2.46-.12.07-2.71 1.58-2.68 4.72.03 3.75 3.29 5 3.33 5.02z"/>
+      </svg>
+    );
+  }
+  if (o.includes("win")) {
+    return (
+      <svg width="13" height="13" viewBox="0 0 24 24">
+        <rect x="2" y="3" width="9" height="9" fill="#00adef"/>
+        <rect x="13" y="3" width="9" height="9" fill="#00adef"/>
+        <rect x="2" y="14" width="9" height="9" fill="#00adef"/>
+        <rect x="13" y="14" width="9" height="9" fill="#00adef"/>
+      </svg>
+    );
+  }
+  return (
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none">
+      <rect x="3" y="4" width="18" height="13" rx="1.5" stroke="#6b7280" strokeWidth="1.8"/>
+      <path d="M8 20h8M12 17v3" stroke="#6b7280" strokeWidth="1.8" strokeLinecap="round"/>
+    </svg>
+  );
+}
+
 // A node's target comes from the EVENT the incoming edge represents — e.g.
 // in `identity --typed--> ev[0].url --click--> ev[1].url --download--> ev[2].url`,
 // ev[0].url is the node that "typed" led to, not the thing "typed" happened on.
@@ -73,7 +105,21 @@ function nodeFromUrl(url: string | undefined, hidden: boolean): { kind: "host" |
 
 function EntityNode({ kind, text, hidden, repeatCount }: { kind: "host" | "file" | "unknown"; text: string; hidden: boolean; repeatCount?: number }) {
   const color = hidden ? "#a1a1aa" : "#18181b";
-  const icon = kind === "file" ? <FileIcon color={hidden ? "#a1a1aa" : "#52525b"} /> : <GlobeIcon color={hidden ? "#a1a1aa" : "#2563eb"} />;
+  // The real site favicon reads at a glance far better than a generic globe —
+  // but never fetched when the URL is hidden by privacy settings (that would
+  // leak the real hostname over the network even though the label says
+  // "(hidden)"). Falls back to the globe glyph on load failure.
+  const [faviconFailed, setFaviconFailed] = useState(false);
+  const showFavicon = kind === "host" && !hidden && !faviconFailed;
+  const icon = showFavicon
+    ? (
+      <img
+        src={`https://www.google.com/s2/favicons?domain=${encodeURIComponent(text)}&sz=32`}
+        alt="" width={14} height={14} style={{ borderRadius: 3, flexShrink: 0 }}
+        onError={() => setFaviconFailed(true)}
+      />
+    )
+    : kind === "file" ? <FileIcon color={hidden ? "#a1a1aa" : "#52525b"} /> : <GlobeIcon color={hidden ? "#a1a1aa" : "#2563eb"} />;
   return (
     <div style={{
       display: "flex", alignItems: "center", gap: 6, padding: "8px 12px", borderRadius: 8, flexShrink: 0,
@@ -374,6 +420,12 @@ export default function AttackGraphView({ attackTrace, attackUrlsHidden, email, 
       day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit",
     });
   } catch { /* ignore */ }
+  let firstTime = "";
+  try {
+    firstTime = new Date(events[0].eventTimestamp).toLocaleString([], {
+      day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit",
+    });
+  } catch { /* ignore */ }
 
   // Node + edge specs, left to right in trace order.
   type NodeSpec = { type: "identity" | "entity" | "block"; kind?: "host" | "file" | "unknown"; text?: string; repeatCount?: number };
@@ -497,8 +549,16 @@ export default function AttackGraphView({ attackTrace, attackUrlsHidden, email, 
                     key={i} data-graph-node onClick={() => setSelected(s => (s === i ? null : i))} title="Click for details"
                     style={{ position: "absolute", left: p.x, top: p.y, transform: "translate(-50%,-50%)", display: "flex", flexDirection: "column", alignItems: "center", width: 130, cursor: "pointer" }}
                   >
-                    <div style={{ width: 42, height: 42, borderRadius: "50%", border: "2px solid #2563eb33", background: "#eff6ff", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, boxShadow: ring }}>
+                    <div style={{ position: "relative", width: 42, height: 42, borderRadius: "50%", border: "2px solid #2563eb33", background: "#eff6ff", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, boxShadow: ring }}>
                       <PersonIcon />
+                      {browserInfo?.os && (
+                        <div style={{
+                          position: "absolute", top: -3, left: -3, width: 18, height: 18, borderRadius: "50%",
+                          background: "#ffffff", border: "1px solid #ededf0", display: "flex", alignItems: "center", justifyContent: "center",
+                        }}>
+                          <OsIcon os={browserInfo.os} />
+                        </div>
+                      )}
                     </div>
                     {email && <div style={{ fontSize: 9.5, color: "#52525b", marginTop: 5, textAlign: "center", wordBreak: "break-all", lineHeight: 1.3 }}>{email}</div>}
                   </div>
@@ -622,7 +682,12 @@ export default function AttackGraphView({ attackTrace, attackUrlsHidden, email, 
         )}
       </div>
 
-      {lastTime && <div style={{ fontSize: 10.5, color: "#a1a1aa", marginTop: 10 }}>{lastTime}</div>}
+      {(firstTime || lastTime) && (
+        <div style={{ fontSize: 10.5, color: "#a1a1aa", marginTop: 10 }}>
+          {firstTime && <>Started {firstTime}</>}
+          {firstTime && lastTime && firstTime !== lastTime && <> · Blocked {lastTime}</>}
+        </div>
+      )}
       {attackUrlsHidden && (
         <div style={{ marginTop: 6, fontSize: 10.5, color: "#a1a1aa" }}>
           URLs on this trace are hidden by your organization&apos;s privacy setting.
