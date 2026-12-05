@@ -121,6 +121,23 @@ function formatRepeatKinds(repeatKinds: [string, number][] | undefined): string 
   return repeatKinds.map(([kind, n]) => `${n}× ${kind}`).join(", ");
 }
 
+// Chrome's own classification of a navigation (webNavigation's transitionType)
+// — human labels for the ones that actually show up on real pages.
+const TRANSITION_TYPE_LABELS: Record<string, string> = {
+  link: "Clicked a link",
+  typed: "Typed into the address bar",
+  auto_bookmark: "Opened from a bookmark",
+  auto_toplevel: "Automatic top-level navigation",
+  form_submit: "Form submission",
+  reload: "Page reload",
+  generated: "Address bar suggestion/search",
+  keyword: "Search from the address bar",
+  keyword_generated: "Search suggestion",
+  manual_subframe: "Manual subframe navigation",
+  automatic_subframe: "Automatic subframe navigation",
+  start_page: "Browser start page",
+};
+
 // What an IT admin sees when they click a node — every field this kind of
 // event actually carries. `typed` events never include the value itself
 // (enforced upstream in content-scripts/attack-event-capture.js), so that's
@@ -144,12 +161,24 @@ function eventDetailRows(ev: DisplayEvent, hidden: boolean): DetailRow[] {
     const selector = str(d.selector);
     return selector ? [{ label: "Element (CSS selector)", value: selector }] : [];
   };
+  // How the browser actually got to this page — the referring page (if any)
+  // plus Chrome's own classification of the navigation (typed/link/bookmark/
+  // reload/...). Same two signals Push Security surfaces to connect "how did
+  // the attacker reach there", not just where they ended up.
+  const arrivalRows = (): DetailRow[] => {
+    const r: DetailRow[] = [];
+    const transitionType = str(d.transitionType);
+    if (transitionType) r.push({ label: "Arrived via", value: TRANSITION_TYPE_LABELS[transitionType] || transitionType });
+    const referrer = str(d.referrer);
+    if (referrer) r.push({ label: "Referring page", value: hidden ? "(hidden)" : referrer });
+    return r;
+  };
   const rows: DetailRow[] = (() => {
     switch (ev.kind) {
       case "navigation":
-        return [urlRow("Full URL")];
+        return [urlRow("Full URL"), ...arrivalRows()];
       case "redirect":
-        return [urlRow("Redirected to")];
+        return [urlRow("Redirected to"), ...arrivalRows()];
       case "click": {
         const r: DetailRow[] = [];
         const tag = str(d.tag); if (tag) r.push({ label: "Element clicked", value: tag.toUpperCase() });
